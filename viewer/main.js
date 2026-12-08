@@ -24,16 +24,31 @@ const RING_PX = 10;
 const LABEL_OFFSET = 40; // px right and up from the object to the label's corner (matches #label in index.html)
 const BOX_RADIUS = 14; // matches --radius in index.html
 const ORIGIN = [0, 0, 0];
+const ROTATE_STEP = THREE.MathUtils.degToRad(2);
+const POLAR_EPS = 1e-6; // OrbitControls keeps the polar angle this far from the poles
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const NO_LIMIT = 1e9; // pc; the view range's "all", finite so it can go in a shader uniform
+const MAX_RESULTS = 10;
+const GREEK = { α: "alpha", β: "beta", γ: "gamma", δ: "delta", ε: "epsilon", ζ: "zeta", η: "eta", θ: "theta",
+  ι: "iota", κ: "kappa", λ: "lambda", μ: "mu", ν: "nu", ξ: "xi", ο: "omicron", π: "pi", ρ: "rho", σ: "sigma",
+  τ: "tau", υ: "upsilon", φ: "phi", χ: "chi", ψ: "psi", ω: "omega" };
+const GREEK_RE = new RegExp(`[${Object.keys(GREEK).join("")}]`, "g");
 
 const vertex = `
   attribute vec3 color;
   attribute float absG;
   uniform float uPx;
   uniform float uMode;
+  uniform vec3 uCentre;
+  uniform float uRange;
   uniform float STAR_PX, GLOW, M_GLOW, I_FLOOR, M_SAT, M_LIM;
   varying vec3 vColor;
   varying float vI;
   void main() {
+    if (distance(position, uCentre) > uRange) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume, so the point isn't drawn
+      return;
+    }
     vColor = color;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     if (uMode < 0.5) {
@@ -73,7 +88,25 @@ camera.position.set(70, -70, 40);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.minDistance = MIN_DISTANCE_PC;
 controls.maxDistance = 1000;
-controls.listenToKeyEvents(window); // arrows pan; Ctrl/Cmd/Shift+arrows rotate
+// Ctrl/Cmd/Shift+arrows rotate by ROTATE_STEP. OrbitControls' own key rotation is a full turn divided by the
+// canvas height in pixels (~0.3°), so this listener must be registered before listenToKeyEvents to pre-empt it.
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey || e.shiftKey) || !e.code.startsWith("Arrow")) return;
+  const arm = new THREE.Vector3().subVectors(camera.position, controls.target);
+  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+    arm.applyAxisAngle(Z_AXIS, e.code === "ArrowLeft" ? -ROTATE_STEP : ROTATE_STEP);
+  } else {
+    const polar = Math.acos(arm.z / arm.length());
+    const next = THREE.MathUtils.clamp(polar + (e.code === "ArrowUp" ? -ROTATE_STEP : ROTATE_STEP),
+      POLAR_EPS, Math.PI - POLAR_EPS);
+    arm.applyAxisAngle(new THREE.Vector3().crossVectors(Z_AXIS, arm).normalize(), next - polar);
+  }
+  camera.position.copy(controls.target).add(arm);
+  controls.update();
+  e.preventDefault();
+  e.stopImmediatePropagation();
+});
+controls.listenToKeyEvents(window); // arrows pan
 addEventListener("keydown", (e) => {
   if ((e.key !== "PageUp" && e.key !== "PageDown") || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
@@ -120,6 +153,7 @@ const material = new THREE.ShaderMaterial({
   vertexShader: vertex,
   fragmentShader: fragment,
   uniforms: { uPx: { value: devicePixelRatio }, uMode: { value: 0 },
+    uCentre: { value: new THREE.Vector3() }, uRange: { value: NO_LIMIT },
     ...Object.fromEntries(Object.keys(settings).map((k) => [k, { value: settings[k] }])) },
 });
 const points = new THREE.Points(geometry, material);
@@ -151,6 +185,14 @@ function apparentMag(i) {
 }
 const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM;
 
+let centre = meta.name.indexOf("Sol");
+let selected = -1;
+let range = NO_LIMIT;
+material.uniforms.uCentre.value.fromArray(pos, 3 * centre);
+const inRange = (i) => Math.hypot(pos[3 * i] - pos[3 * centre], pos[3 * i + 1] - pos[3 * centre + 1],
+  pos[3 * i + 2] - pos[3 * centre + 2]) <= range;
+const visible = (i) => inRange(i) && (mode === "type" || drawn(i));
+
 const centreBox = document.getElementById("centre");
 const label = document.getElementById("label");
 const mark = document.getElementById("mark");
@@ -166,9 +208,6 @@ line.setAttribute("x1", ringEdge);
 line.setAttribute("y1", -ringEdge);
 line.setAttribute("x2", cornerArc);
 line.setAttribute("y2", -cornerArc);
-
-let centre = meta.name.indexOf("Sol");
-let selected = -1;
 
 const samePos = (a, b) => pos[3 * a] === pos[3 * b] && pos[3 * a + 1] === pos[3 * b + 1] && pos[3 * a + 2] === pos[3 * b + 2];
 const coincident = (i) => Array.from({ length: N }, (_, j) => j).filter((j) => samePos(i, j));
@@ -191,7 +230,7 @@ function fillBox(box, i, ref, suffix) {
     const d = Math.hypot(pos[3 * j] - ref[0], pos[3 * j + 1] - ref[1], pos[3 * j + 2] - ref[2]);
     const type = meta.types[typeCode[j]];
     const second = [meta.tag[j], type === "star" ? "" : type.replaceAll("_", " "), meta.spt[j],
-      absG[j] < MISSING_ABS_G ? `Mag ${absG[j].toFixed(1)}` : "", d > 0 ? `${distText(d)} ${suffix}` : ""]
+      absG[j] < MISSING_ABS_G ? `Mag ${absG[j].toFixed(1).replace(/^-0\.0$/, "0.0")}` : "", d > 0 ? `${distText(d)} ${suffix}` : ""]
       .filter(Boolean).join(" \u00b7 ");
     const entry = document.createElement("div");
     entry.className = "entry";
@@ -214,10 +253,10 @@ function screenTranslate(i) {
 }
 
 function placeOverlays() {
-  const at = selected >= 0 && (mode === "type" || drawn(selected)) ? screenTranslate(selected) : null;
+  const at = selected >= 0 && visible(selected) ? screenTranslate(selected) : null;
   mark.hidden = !at;
   if (at) mark.style.transform = at;
-  const c = screenTranslate(centre);
+  const c = visible(centre) ? screenTranslate(centre) : null;
   crosshair.style.display = c ? "" : "none";
   if (c) crosshair.style.transform = c;
 }
@@ -234,7 +273,7 @@ function pick(event) {
   raycaster.params.Points.threshold = tolerance * (camera.position.length() + 100);
   const score = (h) => h.distanceToRay / h.distance;
   const hits = raycaster.intersectObject(points)
-    .filter((h) => h.distance > 0 && score(h) <= tolerance && (mode === "type" || drawn(h.index)));
+    .filter((h) => h.distance > 0 && score(h) <= tolerance && visible(h.index));
   if (!hits.length) return -1;
   const rank = (h) => [apparentMag(h.index), score(h)];
   return hits.reduce((a, b) => {
@@ -257,19 +296,97 @@ let glide = null;
 const ease = (t) => t * t * (3 - 2 * t);
 const step = new THREE.Vector3();
 const offset = new THREE.Vector3();
-renderer.domElement.addEventListener("dblclick", (e) => {
-  const best = pick(e);
-  if (best < 0) return;
-  centre = best;
+function goTo(i) {
+  centre = i;
   selected = -1;
+  material.uniforms.uCentre.value.fromArray(pos, 3 * i);
   glide = {
-    delta: new THREE.Vector3().fromArray(pos, 3 * best).sub(controls.target),
+    delta: new THREE.Vector3().fromArray(pos, 3 * i).sub(controls.target),
     r0: camera.position.distanceTo(controls.target),
     t0: performance.now(),
     e: 0,
   };
   fillBox(centreBox, centre, ORIGIN, "from Sol");
+  clearSearch();
+}
+renderer.domElement.addEventListener("dblclick", (e) => {
+  const best = pick(e);
+  if (best >= 0) goTo(best);
 });
+
+const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+  .replace(GREEK_RE, (c) => GREEK[c]).replace(/\s+/g, " ").trim();
+// Brightness as seen from Sol orders the results; Sol's distance of 0 puts it first.
+const solMag = Array.from({ length: N }, (_, i) =>
+  absG[i] + 5 * Math.log10(Math.hypot(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) / 10));
+const index = meta.name.map((name, i) => ({ key: norm(name), name, i }));
+for (const [host, names] of Object.entries(meta.planets)) {
+  for (const p of names) index.push({ key: norm(p), name: `${p} (${meta.name[host]})`, i: Number(host) });
+}
+index.sort((a, b) => solMag[a.i] - solMag[b.i]);
+
+function search(q) {
+  const buckets = [[], [], []]; // exact, prefix, substring
+  for (const entry of index) {
+    const at = entry.key.indexOf(q);
+    if (at < 0) continue;
+    const bucket = buckets[entry.key === q ? 0 : at === 0 ? 1 : 2];
+    if (bucket.length < MAX_RESULTS) bucket.push(entry);
+  }
+  return buckets.flat().slice(0, MAX_RESULTS);
+}
+
+const searchBox = document.getElementById("search");
+const results = document.getElementById("results");
+let matches = [];
+let highlight = 0;
+function showResults() {
+  results.replaceChildren(...matches.map((entry, k) => {
+    const row = document.createElement("li");
+    row.textContent = entry.name;
+    row.classList.toggle("on", k === highlight);
+    row.addEventListener("click", () => choose(entry.i));
+    return row;
+  }));
+  results.hidden = !matches.length;
+}
+function clearSearch() {
+  searchBox.value = "";
+  matches = [];
+  showResults();
+}
+function choose(i) {
+  goTo(i);
+  searchBox.blur();
+}
+searchBox.addEventListener("input", () => {
+  const q = norm(searchBox.value);
+  matches = q.length >= 2 ? search(q) : [];
+  highlight = 0;
+  showResults();
+});
+searchBox.addEventListener("keydown", (e) => {
+  e.stopPropagation(); // typing mustn't reach the camera's key handlers on window
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    highlight = Math.max(0, Math.min(matches.length - 1, highlight + (e.key === "ArrowDown" ? 1 : -1)));
+    showResults();
+  } else if (e.key === "Enter" && matches.length) {
+    choose(matches[highlight].i);
+  } else if (e.key === "Escape") {
+    clearSearch();
+  }
+});
+
+const rangeSlider = document.getElementById("range");
+function applyRange() {
+  const v = Number(rangeSlider.value);
+  range = v >= Number(rangeSlider.max) ? NO_LIMIT : 10 ** v / LY_PER_PC;
+  rangeSlider.nextElementSibling.textContent = range === NO_LIMIT ? "all" : distText(range);
+  material.uniforms.uRange.value = range;
+}
+applyRange();
+rangeSlider.addEventListener("input", applyRange);
 
 const sliders = document.querySelectorAll("#menu input[type=range]");
 function applySlider(el) {

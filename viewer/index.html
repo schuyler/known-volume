@@ -16,7 +16,16 @@
   #menu span { display: inline-block; width: 3em; text-align: right; }
   #controls { bottom: 10px; left: 10px; display: none; }
   :root { --stroke: #5a7ccc; --radius: 14px; }
-  .box, #menu, #menu-button { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
+  .box, #menu, #menu-button, #find, #results { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
+  #find { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); width: 320px; padding: 8px 12px; }
+  #search { display: block; width: 100%; box-sizing: border-box; padding: 0; background: none; border: none; outline: none; color: inherit; font: inherit; font-size: 16px; }
+  #find label { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  #range { flex: 1; }
+  input[type=range] { accent-color: var(--stroke); }
+  #find span { min-width: 3.5em; text-align: right; }
+  #results { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: 4px 0; list-style: none; overflow: hidden; font-size: 15px; }
+  #results li { padding: 3px 12px; cursor: pointer; }
+  #results li.on { background: rgba(90, 124, 204, 0.35); }
   .box { position: absolute; padding: 8px 12px; font-size: 16px; max-width: 360px; pointer-events: none; }
   .box .name { font-size: 20px; font-weight: bold; }
   .box .entry + .entry { margin-top: 8px; }
@@ -53,6 +62,11 @@
 </div>
 <svg id="crosshair"><line x1="-20" y1="0" x2="-8" y2="0"/><line x1="8" y1="0" x2="20" y2="0"/><line x1="0" y1="-20" x2="0" y2="-8"/><line x1="0" y1="8" x2="0" y2="20"/></svg>
 <div id="centre" class="box"></div>
+<div id="find">
+  <ol id="results" hidden></ol>
+  <input id="search" type="text" placeholder="Search" autocomplete="off" spellcheck="false">
+  <label>view range <input id="range" type="range" min="1" max="2.52" step="0.01" value="2.52" autocomplete="off"><span></span></label>
+</div>
 <div id="mark" hidden>
   <svg><circle id="ring"/><line id="line"/></svg>
   <div id="label" class="box"></div>
