@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the database of known objects within 100 pc. Usage: uv run python build_volume.py"""
+"""Build the database of known objects within 100 pc. Usage: uv run python scripts/build_volume.py"""
 import time
 
 import duckdb
@@ -9,7 +9,7 @@ import merge
 import simbad
 import sources
 
-OUT = "known_volume_100pc"
+OUT = "db/known_volume_100pc"
 
 
 def log(msg):

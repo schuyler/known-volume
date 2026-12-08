@@ -13,10 +13,10 @@ spectral types and names go by a fixed catalogue precedence.
 
 ```
 uv sync
-uv run python build_volume.py
+uv run python scripts/build_volume.py
 ```
 
-That writes four files to the current directory:
+That writes four files to `db/`:
 
 - `known_volume_100pc.parquet`: the objects, ~335k rows
 - `known_volume_100pc_members.parquet`: every source row considered, which
@@ -27,7 +27,7 @@ That writes four files to the current directory:
   `members` and `exceptions`
 
 ```
-uv run python -c "import duckdb; print(duckdb.connect('known_volume_100pc.duckdb').sql(
+uv run python -c "import duckdb; print(duckdb.connect('db/known_volume_100pc.duckdb').sql(
     'select name, type, distance_pc, spt from objects order by distance_pc limit 5'))"
 ```
 
@@ -103,8 +103,8 @@ sphere.
 
 - **The code talks to the CfA mirrors** (`vizier.cfa.harvard.edu`,
   `simbad.cfa.harvard.edu`), because CDS itself is unreachable from the
-  network this runs on. The hostnames are constants in `sources.py` and
-  `simbad.py`.
+  network this runs on. The hostnames are constants in `scripts/sources.py` and
+  `scripts/simbad.py`.
 - **A build is slow.** Most of the time goes to resolving ~39,000 names through
   SIMBAD in 100-name scripts, which takes 30 to 90 minutes depending on how the
   server feels that day. SIMBAD at CfA throws the occasional 503; the build
@@ -134,7 +134,7 @@ sphere.
   - 13 census objects with no Gaia ID of their own (12 brown dwarfs and an
     M7 star) don't pick one up from the UltracoolSheet row that names them.
 
-`gaia_radius.py` and `compare_10pc.py` are standalone scripts: a raw Gaia DR3
+`scripts/gaia_radius.py` and `scripts/compare_10pc.py` are standalone scripts: a raw Gaia DR3
 radius pull and a Gaia-vs-10-pc-census comparison.
 
 ## Tests

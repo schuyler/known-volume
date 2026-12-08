@@ -9,7 +9,7 @@ import merge
 import sources
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = [ROOT / f"known_volume_100pc{s}.parquet" for s in ("", "_members", "_exceptions")]
+FILES = [ROOT / "db" / f"known_volume_100pc{s}.parquet" for s in ("", "_members", "_exceptions")]
 pytestmark = pytest.mark.skipif(not all(f.exists() for f in FILES), reason="build not run")
 
 
@@ -38,7 +38,7 @@ def test_r1_loads_in_pandas_and_duckdb(obj):
 
 
 def test_r21_duckdb_database(obj, mem, exc):
-    with duckdb.connect(str(ROOT / "known_volume_100pc.duckdb"), read_only=True) as con:
+    with duckdb.connect(str(ROOT / "db" / "known_volume_100pc.duckdb"), read_only=True) as con:
         for table, df in (("objects", obj), ("members", mem), ("exceptions", exc)):
             got = con.execute(f"select * from {table}").df()
             assert list(got.columns) == list(df.columns) and len(got) == len(df)

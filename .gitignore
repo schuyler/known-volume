@@ -4,3 +4,4 @@
 *.fits
 __pycache__/
 data/
+db/

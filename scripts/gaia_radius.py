@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-gaia_radius.py - count and download Gaia stars within a radius of Sol.
+scripts/gaia_radius.py - count and download Gaia stars within a radius of Sol.
 
-  python gaia_radius.py count    --radius 100            # (a) just the count
-  python gaia_radius.py download --radius 100 -o near.fits   # (b) the extract
+  python scripts/gaia_radius.py count    --radius 100            # (a) just the count
+  python scripts/gaia_radius.py download --radius 100 -o near.fits   # (b) the extract
 
 Radius is in parsecs by default; use --ly for light-years (1 kly -> --radius 1000 --ly).
 
@@ -106,7 +106,7 @@ def cmd_download(args):
                 sys.exit("Aborting. Re-run with --force to try anyway.")
 
     fmt = args.format
-    out = args.output or f"gaia_within_{args.radius:g}{'ly' if args.ly else 'pc'}.{fmt}"
+    out = args.output or f"db/gaia_within_{args.radius:g}{'ly' if args.ly else 'pc'}.{fmt}"
     # astroquery writes the file itself; the archive does the format conversion.
     dl_fmt = "fits" if fmt == "parquet" else fmt
     dl_out = out + ".tmp.fits" if fmt == "parquet" else out

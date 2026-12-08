@@ -5,13 +5,13 @@ from astroquery.gaia import Gaia
 v = Vizier(row_limit=-1, columns=['**'])
 v.VIZIER_SERVER = 'vizier.cfa.harvard.edu'
 rey = v.get_catalogs('J/A+A/650/A201')[0].to_pandas()
-rey.to_parquet('reyle2021_10pc.parquet', index=False, compression='zstd')
-print(f"Wrote reyle2021_10pc.parquet ({len(rey)} rows)\n")
+rey.to_parquet('db/reyle2021_10pc.parquet', index=False, compression='zstd')
+print(f"Wrote db/reyle2021_10pc.parquet ({len(rey)} rows)\n")
 
 print("ObjType:\n", rey.ObjType.value_counts(dropna=False).to_string(), "\n")
 print("Parallax source (r_plx):\n", rey.r_plx.value_counts(dropna=False).to_string(), "\n")
 
-gaia = pd.read_parquet('gaia_within_10pc.parquet')
+gaia = pd.read_parquet('db/gaia_within_10pc.parquet')
 gid = set(gaia.source_id)
 has_id = rey.GaiaEDR3.notna()
 rey['in_query'] = rey.GaiaEDR3.isin(gid)
