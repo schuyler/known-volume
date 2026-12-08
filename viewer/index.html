@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Known volume, 100 pc</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas, #menu, #controls, #legend, .box { user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  .panel { position: absolute; background: rgba(0, 0, 0, 0.7); padding: 8px 10px; border-radius: 4px; }
+  #menu-button { position: absolute; top: 10px; left: 10px; width: 32px; height: 32px; padding: 0; font-size: 18px; }
+  #menu { top: 50px; left: 10px; display: none; }
+  #menu label { display: block; margin-bottom: 6px; }
+  #menu input[type=range] { width: 140px; vertical-align: middle; }
+  #menu span { display: inline-block; width: 3em; text-align: right; }
+  #controls { bottom: 50px; left: 10px; display: none; }
+  :root { --stroke: #5a7ccc; --radius: 14px; }
+  .box { position: absolute; background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius);
+         padding: 8px 12px; font-size: 16px; max-width: 360px; pointer-events: none; }
+  .box .name { font-size: 20px; font-weight: bold; }
+  .box .entry + .entry { margin-top: 8px; }
+  #centre { top: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #mark { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #mark svg { position: absolute; overflow: visible; width: 1px; height: 1px; }
+  #mark svg * { fill: none; stroke: var(--stroke); }
+  #ring { stroke-width: 1.5; stroke-opacity: 0.7; }
+  #label { left: 40px; bottom: 40px; width: max-content; }
+  #legend { bottom: 10px; left: 10px; }
+  #crosshair { position: absolute; top: 50%; left: 50%; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
+  #crosshair line { stroke: var(--stroke); stroke-width: 1.5; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<button id="menu-button" title="Stellar settings">&#9776;</button>
+<div id="menu" class="panel">
+  <label>point size<br><input type="range" data-key="STAR_PX" min="1" max="10" step="0.5"><span></span></label>
+  <label>glow size<br><input type="range" data-key="GLOW" min="1" max="6" step="0.1"><span></span></label>
+  <label>glow starts (mag)<br><input type="range" data-key="M_GLOW" min="3.5" max="12" step="0.5"><span></span></label>
+  <label>floor brightness<br><input type="range" data-key="I_FLOOR" min="0.1" max="1" step="0.05"><span></span></label>
+  <label>full brightness (mag)<br><input type="range" data-key="M_SAT" min="-3" max="3" step="0.5"><span></span></label>
+  <label>limiting magnitude<br><input type="range" data-key="M_LIM" min="6" max="20" step="0.5"><span></span></label>
+  <button id="reset">Reset</button>
+</div>
+<div id="controls" class="panel">
+  <label><input type="radio" name="enc" value="type"> type</label>
+  <label><input type="radio" name="enc" value="stellar" checked> stellar</label>
+</div>
+<svg id="crosshair"><line x1="-20" y1="0" x2="-8" y2="0"/><line x1="8" y1="0" x2="20" y2="0"/><line x1="0" y1="-20" x2="0" y2="-8"/><line x1="0" y1="8" x2="0" y2="20"/></svg>
+<div id="centre" class="box"></div>
+<div id="mark" hidden>
+  <svg><circle id="ring"/><line id="line"/></svg>
+  <div id="label" class="box"></div>
+</div>
+<div id="legend" class="panel">red &rarr; Galactic Centre, blue &rarr; north galactic pole</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

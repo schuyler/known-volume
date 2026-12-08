@@ -1,0 +1,134 @@
+"""Export the 100 pc objects to viewer/data/ for the browser viewer."""
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from astropy import units as u
+from astropy.coordinates import SkyCoord
+
+ROOT = Path(__file__).resolve().parent.parent
+TYPES = ["star", "brown_dwarf", "white_dwarf"]
+SUN_ABS_G = 4.67  # Casagrande & VandenBerg 2018
+SUN_BP_RP = 0.82
+SUN_SPT = "G2V"
+# Rough BP-RP for a mid-class dwarf of each spectral class (Pecaut & Mamajek); D is a white dwarf.
+SPT_BP_RP = {"O": -0.45, "B": -0.2, "A": 0.15, "F": 0.6, "G": 0.85, "K": 1.4, "M": 2.8,
+             "L": 4.5, "T": 5.0, "Y": 5.0, "D": 0.0}
+LETTERS = "αβγδεζηθικλμνξοπρστυφχψω"
+GREEK = dict(zip(
+    "alf bet gam del eps zet eta tet iot kap lam mu nu ksi omi pi rho sig tau ups phi chi psi ome".split(), LETTERS))
+GREEK |= dict(zip("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma "
+                  "tau upsilon phi chi psi omega".split(), LETTERS))
+SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+# Bayer forms, e.g. "* kap01 Scl B" -> "κ¹ Scl B"; requiring a constellation after it avoids false hits.
+BAYER = re.compile(r"\b(" + "|".join(GREEK) + r")\.?(\d*)(?= [A-Z][A-Za-z]{2}\b)")
+# Latin Bayer letters carry SIMBAD's zero-padded component ("q01 Eri"); "V740 Cas" is a variable star.
+LATIN_BAYER = re.compile(r"\b([A-Za-z])(0\d)(?= [A-Z][A-Za-z]{2}\b)")
+GENITIVE = dict(line.split(" ", 1) for line in """\
+And Andromedae|Ant Antliae|Aps Apodis|Aqr Aquarii|Aql Aquilae|Ara Arae|Ari Arietis|Aur Aurigae|Boo Boötis|Cae Caeli|\
+Cam Camelopardalis|Cnc Cancri|CVn Canum Venaticorum|CMa Canis Majoris|CMi Canis Minoris|Cap Capricorni|Car Carinae|\
+Cas Cassiopeiae|Cen Centauri|Cep Cephei|Cet Ceti|Cha Chamaeleontis|Cir Circini|Col Columbae|Com Comae Berenices|\
+CrA Coronae Australis|CrB Coronae Borealis|Crv Corvi|Crt Crateris|Cru Crucis|Cyg Cygni|Del Delphini|Dor Doradus|\
+Dra Draconis|Equ Equulei|Eri Eridani|For Fornacis|Gem Geminorum|Gru Gruis|Her Herculis|Hor Horologii|Hya Hydrae|\
+Hyi Hydri|Ind Indi|Lac Lacertae|Leo Leonis|LMi Leonis Minoris|Lep Leporis|Lib Librae|Lup Lupi|Lyn Lyncis|Lyr Lyrae|\
+Men Mensae|Mic Microscopii|Mon Monocerotis|Mus Muscae|Nor Normae|Oct Octantis|Oph Ophiuchi|Ori Orionis|Pav Pavonis|\
+Peg Pegasi|Per Persei|Phe Phoenicis|Pic Pictoris|Psc Piscium|PsA Piscis Austrini|Pup Puppis|Pyx Pyxidis|Ret Reticuli|\
+Sge Sagittae|Sgr Sagittarii|Sco Scorpii|Scl Sculptoris|Sct Scuti|Ser Serpentis|Sex Sextantis|Tau Tauri|\
+Tel Telescopii|Tri Trianguli|TrA Trianguli Australis|Tuc Tucanae|UMa Ursae Majoris|UMi Ursae Minoris|Vel Velorum|\
+Vir Virginis|Vol Volantis|Vul Vulpeculae""".split("|"))
+# Only a trailing constellation (plus component and planet letters) is a designation's; catalogue names keep theirs.
+CONSTELLATION = re.compile(r" (" + "|".join(GENITIVE) + r")((?: [A-Z][a-z]?| AB)?(?: [b-z])?)$")
+
+
+def superscript(digits):
+    return digits.lstrip("0").translate(SUPERSCRIPT)
+
+
+def display_name(name):
+    name = BAYER.sub(lambda m: GREEK[m[1]] + superscript(m[2]), name)
+    name = LATIN_BAYER.sub(lambda m: m[1] + superscript(m[2]), name)
+    if not name.startswith("Speedy"):  # "Speedy Mic" is BO Mic's nickname, not a designation
+        name = CONSTELLATION.sub(lambda m: " " + GENITIVE[m[1]] + m[2], name)
+    return "Sol" if name == "Sun" else re.sub(r"^(V\*|\*\*|\*) +", "", name)
+
+
+def catalogue_tag(name):
+    # SIMBAD's prefix says which kind of catalogue the name is from; display_name drops it.
+    return {"V*": "Variable", "**": "Binary"}.get(name.split(" ", 1)[0])
+
+
+def load_objects(parquet_path):
+    df = pd.read_parquet(parquet_path)
+    planets = df[df.type == "planet"]
+    objs = df[(df.type != "planet") & (df.distance_pc <= 100)].reset_index(drop=True)
+    index_of = {oid: i for i, oid in enumerate(objs.object_id)}
+    planets_by_host = {}
+    for host, name in zip(planets.host_id, planets.name):
+        if host in index_of:
+            planets_by_host.setdefault(index_of[host], []).append(name)
+    return objs, planets_by_host
+
+
+def galactic_xyz(ra_deg, dec_deg, dist_pc):
+    c = SkyCoord(ra=np.asarray(ra_deg) * u.deg, dec=np.asarray(dec_deg) * u.deg,
+                 distance=np.asarray(dist_pc) * u.pc, frame="icrs").galactic.cartesian
+    return np.column_stack([c.x.value, c.y.value, c.z.value]).astype(np.float32)
+
+
+def abs_g(gmag, dist_pc):
+    gmag, dist_pc = np.asarray(gmag, float), np.asarray(dist_pc, float)
+    with np.errstate(divide="ignore"):
+        out = gmag - 5 * np.log10(dist_pc) + 5
+    out[dist_pc == 0] = np.nan
+    return out.astype(np.float32)
+
+
+def spt_bp_rp(spt):
+    if not isinstance(spt, str):
+        return np.nan
+    if spt.startswith("D"):
+        return SPT_BP_RP["D"]
+    m = re.search("[OBAFGKMLTY]", spt)
+    return SPT_BP_RP[m[0]] if m else np.nan
+
+
+def system_distance(df):
+    best = df.sort_values("parallax_error", na_position="last").groupby("system_id").distance_pc.first()
+    return df.system_id.map(best)
+
+
+def write_viewer_data(df, planets_by_host, out_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dist = system_distance(df)
+    pos = galactic_xyz(df.ra, df.dec, dist)
+    bp_rp = df.bp_rp.fillna(df.spt.map(spt_bp_rp)).to_numpy(np.float32, na_value=np.nan)
+    ag = abs_g(df.gmag.fillna(df.vmag), dist)
+    sun = (dist == 0).to_numpy()
+    bp_rp[sun], ag[sun] = SUN_BP_RP, SUN_ABS_G
+    with open(out_dir / "points.bin", "wb") as f:
+        f.write(pos.astype("<f4").tobytes())
+        f.write(bp_rp.astype("<f4").tobytes())
+        f.write(ag.astype("<f4").tobytes())
+        f.write(df.type.map(TYPES.index).to_numpy(np.uint8).tobytes())
+    meta = {
+        "count": len(df),
+        "types": TYPES,
+        "name": [display_name(n) for n in df.name],
+        "tag": [catalogue_tag(n) for n in df.name],
+        "spt": [SUN_SPT if d == 0 else s if isinstance(s, str) else None for s, d in zip(df.spt, dist)],
+        "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
+    }
+    with open(out_dir / "meta.json", "w") as f:
+        json.dump(meta, f, allow_nan=False)
+
+
+def main():
+    df, planets_by_host = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
+    write_viewer_data(df, planets_by_host, ROOT / "viewer" / "data")
+    print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
+
+
+if __name__ == "__main__":
+    main()

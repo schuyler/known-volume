@@ -38,6 +38,76 @@ Raw catalogue downloads, including the bulk SIMBAD table, are cached under
 `data/raw/`. Delete a file there to refetch it. The SIMBAD name lookups,
 record and hierarchy queries, and the Gaia by-ID query run on every build.
 
+## Viewer
+
+There's a browser viewer for the built database:
+
+```
+uv run python scripts/export_viewer.py
+uv run python -m http.server -d viewer
+```
+
+Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
+and writes about 16 MB to `viewer/data/`, so rerun it after a build. The page
+pulls three.js from jsDelivr, so it needs an internet connection.
+
+It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
+points, in galactic coordinates with Sol at the origin. The red axis points at
+the Galactic Centre, blue at the north galactic pole, and green at l = 90°.
+Drag to rotate, right-drag or shift-drag to pan, scroll to zoom; the closest
+you can get is a tenth of a light-year from whatever you're orbiting.
+Double-click a point and the view glides over to orbit it from 10 ly away. A
+crosshair marks the point you're orbiting, which is always the middle of the
+screen.
+
+The box at the top of the screen names the last thing you double-clicked (Sol
+to begin with) and, unless it's Sol, how far it is from Sol. Click a point and a box like it appears beside the point, tied to it
+by a line, with the distance from the object in the top box; click empty sky to
+close it. Each box gives the name, then one line with "Variable" or "Binary" if the name
+comes from one of those catalogues, the type (unless it's an ordinary star), the
+spectral type, the absolute magnitude ("Mag", G or failing that V) and a rough
+distance (in AU under a tenth of a light-year), then
+any planets. Where several objects share a position, they're all listed. Planets
+aren't drawn, since they'd sit right on top of their hosts.
+
+Names are SIMBAD's, written out the way they'd be in print: `* kap01 Scl B`
+shows as κ¹ Sculptoris B, `71 Tau` as 71 Tauri. SIMBAD's catalogue prefixes come
+off: `V* R Dor` is R Doradus, tagged Variable, and `** KPP 4401B` is KPP 4401B,
+tagged Binary. Catalogue names that merely
+contain a constellation abbreviation, like `[BFO2002] UMi 70502`, are left
+alone.
+
+All the members of a system sit at one distance, that of the member with the
+most precise parallax. Companions' separate parallaxes would otherwise scatter
+them along the line of sight by far more than their real separation (a median
+of about 70,000 AU, against about 400 AU on the sky), so this way a pair shows
+up as a pair once you zoom in close. It does mean a companion's distance is its
+system's: Rigel Kentaurus and Toliman (α Cen A and B) sit at Proxima's 4.2 ly.
+
+Every object is a point of light, coloured by BP−RP and as bright as it would
+look from where the camera is, so stars brighten as you fly toward them. Points
+are 5 pixels across, except that anything brighter than magnitude 6 grows, up
+to three times that at magnitude 1.
+Brightness runs linearly in apparent magnitude, from a dim floor at magnitude
+16 up to full at magnitude 1. Anything fainter than 16 isn't drawn and can't be
+clicked. The ☰ menu has sliders for all of these: point size, glow size, the
+magnitude where the glow starts, the floor brightness, and the magnitudes for
+full brightness and the cutoff. Your settings are saved in the browser; Reset
+puts back the defaults from `viewer/main.js`.
+Where Gaia has no G (Sirius, Vega and most of the other bright stars), the
+magnitude comes from V instead. Where there's no BP−RP, the colour is a rough
+guess from the spectral class letter. Objects with neither colour nor spectral
+type, about 6,400 of them, nearly all faint stars, come out grey; anything with
+no magnitude at all is drawn at the floor brightness.
+
+There's also a view that colours by type (cream for stars, orange for brown
+dwarfs, blue for white dwarfs, all the same size). Its switch is hidden; take
+`display: none` off `#controls` in `viewer/index.html` to get it back.
+
+The Sun has no Gaia photometry or spectral type in the database, so the export
+hardcodes them: BP−RP 0.82 and M_G 4.67 from Casagrande & VandenBerg (2018),
+and G2V.
+
 ## What's in a row
 
 Position (`ra`, `dec`), `parallax` and `distance_pc`, proper motion and
