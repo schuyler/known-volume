@@ -6,18 +6,18 @@
 <title>Known volume, 100 pc</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
-  canvas, #menu, #controls, #legend, .box { user-select: none; -webkit-user-select: none; }
+  canvas, #menu, #controls, .box { user-select: none; -webkit-user-select: none; }
   canvas { display: block; }
   .panel { position: absolute; background: rgba(0, 0, 0, 0.7); padding: 8px 10px; border-radius: 4px; }
-  #menu-button { position: absolute; top: 10px; left: 10px; width: 32px; height: 32px; padding: 0; font-size: 18px; }
-  #menu { top: 50px; left: 10px; display: none; }
+  #menu-button { position: absolute; top: 10px; left: 10px; width: 36px; height: 36px; padding: 0; font-size: 18px; color: inherit; cursor: pointer; }
+  #menu { position: absolute; top: 54px; left: 10px; display: none; padding: 10px 14px; }
   #menu label { display: block; margin-bottom: 6px; }
   #menu input[type=range] { width: 140px; vertical-align: middle; }
   #menu span { display: inline-block; width: 3em; text-align: right; }
-  #controls { bottom: 50px; left: 10px; display: none; }
+  #controls { bottom: 10px; left: 10px; display: none; }
   :root { --stroke: #5a7ccc; --radius: 14px; }
-  .box { position: absolute; background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius);
-         padding: 8px 12px; font-size: 16px; max-width: 360px; pointer-events: none; }
+  .box, #menu, #menu-button { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
+  .box { position: absolute; padding: 8px 12px; font-size: 16px; max-width: 360px; pointer-events: none; }
   .box .name { font-size: 20px; font-weight: bold; }
   .box .entry + .entry { margin-top: 8px; }
   #centre { top: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
@@ -26,8 +26,7 @@
   #mark svg * { fill: none; stroke: var(--stroke); }
   #ring { stroke-width: 1.5; stroke-opacity: 0.7; }
   #label { left: 40px; bottom: 40px; width: max-content; }
-  #legend { bottom: 10px; left: 10px; }
-  #crosshair { position: absolute; top: 50%; left: 50%; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
+  #crosshair { position: absolute; top: 0; left: 0; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
   #crosshair line { stroke: var(--stroke); stroke-width: 1.5; }
 </style>
 <script type="importmap">
@@ -39,7 +38,7 @@
 </head>
 <body>
 <button id="menu-button" title="Stellar settings">&#9776;</button>
-<div id="menu" class="panel">
+<div id="menu">
   <label>point size<br><input type="range" data-key="STAR_PX" min="1" max="10" step="0.5"><span></span></label>
   <label>glow size<br><input type="range" data-key="GLOW" min="1" max="6" step="0.1"><span></span></label>
   <label>glow starts (mag)<br><input type="range" data-key="M_GLOW" min="3.5" max="12" step="0.5"><span></span></label>
@@ -58,7 +57,6 @@
   <svg><circle id="ring"/><line id="line"/></svg>
   <div id="label" class="box"></div>
 </div>
-<div id="legend" class="panel">red &rarr; Galactic Centre, blue &rarr; north galactic pole</div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

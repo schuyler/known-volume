@@ -10,7 +10,7 @@ const BP_RP_STOPS = [
   [1.5, [1.0, 0.7, 0.4]],
   [3.0, [1.0, 0.4, 0.25]],
 ];
-const DEFAULTS = { STAR_PX: 5, GLOW: 3, M_GLOW: 6, I_FLOOR: 0.35, M_SAT: 1, M_LIM: 16 };
+const DEFAULTS = { STAR_PX: 6, GLOW: 4, M_GLOW: 8, I_FLOOR: 0.1, M_SAT: 1, M_LIM: 12 };
 const SETTINGS_KEY = "known-volume-settings";
 const MISSING_ABS_G = 99; // sentinel: NaN isn't reliable in GLSL
 const MIN_DISTANCE_PC = 0.03066; // 0.1 ly
@@ -18,7 +18,8 @@ const LY_PER_PC = 3.26156;
 const AU_PER_LY = 63241;
 const PICK_PX = 8;
 const GLIDE_MS = 600;
-const VIEW_LY = 10; // camera distance from a double-clicked object after the glide
+const KEY_ZOOM = 0.8; // camera distance factor per Page Up
+const VIEW_LY = 1; // camera distance from a double-clicked object after the glide
 const RING_PX = 10;
 const LABEL_OFFSET = 40; // px right and up from the object to the label's corner (matches #label in index.html)
 const BOX_RADIUS = 14; // matches --radius in index.html
@@ -72,6 +73,15 @@ camera.position.set(70, -70, 40);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.minDistance = MIN_DISTANCE_PC;
 controls.maxDistance = 1000;
+controls.listenToKeyEvents(window); // arrows pan; Ctrl/Cmd/Shift+arrows rotate
+addEventListener("keydown", (e) => {
+  if ((e.key !== "PageUp" && e.key !== "PageDown") || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  const zoom = new THREE.Vector3().subVectors(camera.position, controls.target)
+    .multiplyScalar(e.key === "PageUp" ? KEY_ZOOM : 1 / KEY_ZOOM);
+  camera.position.copy(controls.target).add(zoom);
+  controls.update(); // also clamps to min/maxDistance
+});
 
 const scene = new THREE.Scene();
 scene.add(new THREE.AxesHelper(10));
@@ -132,16 +142,19 @@ document.querySelectorAll("input[name=enc]").forEach((el) =>
 
 const raycaster = new THREE.Raycaster();
 
-function drawn(i) {
-  if (absG[i] >= 90) return true;
+// Apparent magnitude from the camera, as the shader computes it; Infinity when there's no magnitude.
+function apparentMag(i) {
+  if (absG[i] >= 90) return Infinity;
   const d = Math.max(Math.hypot(pos[3 * i] - camera.position.x, pos[3 * i + 1] - camera.position.y,
     pos[3 * i + 2] - camera.position.z), 1e-6);
-  return absG[i] + 5 * Math.log2(d / 10) * 0.30103 <= settings.M_LIM;
+  return absG[i] + 5 * Math.log2(d / 10) * 0.30103;
 }
+const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM;
 
 const centreBox = document.getElementById("centre");
 const label = document.getElementById("label");
 const mark = document.getElementById("mark");
+const crosshair = document.getElementById("crosshair");
 const ring = document.getElementById("ring");
 const line = document.getElementById("line");
 ring.setAttribute("r", RING_PX);
@@ -193,17 +206,20 @@ const fillLabel = () => fillBox(label, selected, pos.subarray(3 * centre, 3 * ce
 fillBox(centreBox, centre, ORIGIN, "from Sol");
 
 const projected = new THREE.Vector3();
-function placeLabel() {
-  let on = false;
-  if (selected >= 0 && (mode === "type" || drawn(selected))) {
-    projected.fromArray(pos, 3 * selected).project(camera);
-    on = projected.z <= 1;
-  }
-  mark.hidden = !on;
-  if (!on) return;
-  const x = (projected.x + 1) / 2 * innerWidth;
-  const y = (1 - projected.y) / 2 * innerHeight;
-  mark.style.transform = `translate(${x}px, ${y}px)`;
+// Screen position of object i as a CSS translate, or null when it's behind the camera.
+function screenTranslate(i) {
+  projected.fromArray(pos, 3 * i).project(camera);
+  if (projected.z > 1) return null;
+  return `translate(${(projected.x + 1) / 2 * innerWidth}px, ${(1 - projected.y) / 2 * innerHeight}px)`;
+}
+
+function placeOverlays() {
+  const at = selected >= 0 && (mode === "type" || drawn(selected)) ? screenTranslate(selected) : null;
+  mark.hidden = !at;
+  if (at) mark.style.transform = at;
+  const c = screenTranslate(centre);
+  crosshair.style.display = c ? "" : "none";
+  if (c) crosshair.style.transform = c;
 }
 
 function pick(event) {
@@ -220,7 +236,11 @@ function pick(event) {
   const hits = raycaster.intersectObject(points)
     .filter((h) => h.distance > 0 && score(h) <= tolerance && (mode === "type" || drawn(h.index)));
   if (!hits.length) return -1;
-  return hits.reduce((a, b) => (score(b) < score(a) ? b : a)).index;
+  const rank = (h) => [apparentMag(h.index), score(h)];
+  return hits.reduce((a, b) => {
+    const [ma, sa] = rank(a), [mb, sb] = rank(b);
+    return mb < ma || (mb === ma && sb < sa) ? b : a;
+  }).index;
 }
 
 let down = null;
@@ -294,5 +314,5 @@ renderer.setAnimationLoop(() => {
     if (t === 1) glide = null;
   }
   renderer.render(scene, camera);
-  placeLabel();
+  placeOverlays();
 });

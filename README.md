@@ -54,21 +54,23 @@ pulls three.js from jsDelivr, so it needs an internet connection.
 It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
 points, in galactic coordinates with Sol at the origin. The red axis points at
 the Galactic Centre, blue at the north galactic pole, and green at l = 90°.
-Drag to rotate, right-drag or shift-drag to pan, scroll to zoom; the closest
-you can get is a tenth of a light-year from whatever you're orbiting.
-Double-click a point and the view glides over to orbit it from 10 ly away. A
-crosshair marks the point you're orbiting, which is always the middle of the
-screen.
+Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
+keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate (Ctrl-arrows too,
+outside macOS), and Page Up/Down zoom. The closest you can get is a tenth of a
+light-year from whatever you're orbiting.
+Double-click a point and the view glides over to orbit it from 1 ly away. A
+crosshair marks the object in the top box, and stays on it if you pan away.
 
-The box at the top of the screen names the last thing you double-clicked (Sol
-to begin with) and, unless it's Sol, how far it is from Sol. Click a point and a box like it appears beside the point, tied to it
-by a line, with the distance from the object in the top box; click empty sky to
-close it. Each box gives the name, then one line with "Variable" or "Binary" if the name
-comes from one of those catalogues, the type (unless it's an ordinary star), the
-spectral type, the absolute magnitude ("Mag", G or failing that V) and a rough
-distance (in AU under a tenth of a light-year), then
-any planets. Where several objects share a position, they're all listed. Planets
-aren't drawn, since they'd sit right on top of their hosts.
+The box at the top of the screen names the last thing you double-clicked (Sol to
+begin with) and, unless it's Sol, how far it is from Sol. Click a point (if
+several sit under the cursor, the brightest wins) and a box like it appears
+beside the point, tied to it by a line, with the distance from the object in the
+top box; click empty sky to close it. Each box gives the name, then one line
+with "Variable" or "Binary" if the name comes from one of those catalogues, the
+type (unless it's an ordinary star), the spectral type, the absolute magnitude
+("Mag", G or failing that V) and a rough distance (in AU under a tenth of a
+light-year), then any planets. Where several objects share a position, they're
+all listed. Planets aren't drawn, since they'd sit right on top of their hosts.
 
 Names are SIMBAD's, written out the way they'd be in print: `* kap01 Scl B`
 shows as κ¹ Sculptoris B, `71 Tau` as 71 Tauri. SIMBAD's catalogue prefixes come
@@ -86,14 +88,13 @@ system's: Rigel Kentaurus and Toliman (α Cen A and B) sit at Proxima's 4.2 ly.
 
 Every object is a point of light, coloured by BP−RP and as bright as it would
 look from where the camera is, so stars brighten as you fly toward them. Points
-are 5 pixels across, except that anything brighter than magnitude 6 grows, up
-to three times that at magnitude 1.
-Brightness runs linearly in apparent magnitude, from a dim floor at magnitude
-16 up to full at magnitude 1. Anything fainter than 16 isn't drawn and can't be
-clicked. The ☰ menu has sliders for all of these: point size, glow size, the
-magnitude where the glow starts, the floor brightness, and the magnitudes for
-full brightness and the cutoff. Your settings are saved in the browser; Reset
-puts back the defaults from `viewer/main.js`.
+are 6 pixels across, except that anything brighter than magnitude 8 grows, up to
+four times that at magnitude 1. Brightness runs linearly in apparent magnitude,
+from a dim floor at magnitude 12 up to full at magnitude 1. Anything fainter
+than 12 isn't drawn and can't be clicked. The ☰ menu has sliders for all of
+these: point size, glow size, the magnitude where the glow starts, the floor
+brightness, and the magnitudes for full brightness and the cutoff. Your settings
+are saved in the browser; Reset puts back the defaults from `viewer/main.js`.
 Where Gaia has no G (Sirius, Vega and most of the other bright stars), the
 magnitude comes from V instead. Where there's no BP−RP, the colour is a rough
 guess from the spectral class letter. Objects with neither colour nor spectral
