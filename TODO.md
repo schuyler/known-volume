@@ -7,6 +7,17 @@
   export could then drop its hardcoded Sun constants and get absolute G by
   treating the Sun's distance as 1 AU, which works out to the same 4.67. This
   needs a full rebuild.
+- **Drop unlikely companions.** GCNS's wide-pair table flags pairs as `bound`
+  whose parallaxes disagree. HD 83096 picks up a pair 2.3 ly away on the sky
+  whose parallax is 12σ off, and the shared system distance then moves HD 83096
+  itself by 1.65 pc.
+  About 330 members in 320 systems sit more than 5σ from their system's
+  parallax and get moved more than 1 pc. Either reject pairs whose parallaxes
+  disagree, or only give a member the system distance when its own parallax
+  agrees. Needs a rebuild.
+- **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
+  by Gaia ID, would beat estimates from photometry for ordinary stars, though
+  not for the coolest giants.
 
 ## Viewer
 
@@ -20,9 +31,6 @@
 
 - **Type filters.** A checkbox per type, so the white dwarfs and brown dwarfs
   can be seen without 286,000 stars in the way.
-- **Name search.** Type "Vega", and it gets selected and centred.
-- **Distance shell.** A slider that limits the drawn radius, so the inner
-  volume isn't buried behind the outer shells.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 

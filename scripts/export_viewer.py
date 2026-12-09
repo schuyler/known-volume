@@ -99,6 +99,14 @@ def system_distance(df):
     return df.system_id.map(best)
 
 
+def system_primary(df, mags):
+    """Companion row -> row of its system's brightest member; members without a magnitude are never brightest."""
+    members = pd.DataFrame({"system": df.system_id.to_numpy(), "mag": mags}).dropna(subset=["mag"])
+    best = members.sort_values("mag", kind="stable").groupby("system").head(1)
+    primary = df.system_id.map(pd.Series(best.index, index=best.system))
+    return {i: int(p) for i, p in enumerate(primary) if pd.notna(p) and p != i}
+
+
 def write_viewer_data(df, planets_by_host, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     dist = system_distance(df)
@@ -119,6 +127,7 @@ def write_viewer_data(df, planets_by_host, out_dir):
         "tag": [catalogue_tag(n) for n in df.name],
         "spt": [SUN_SPT if d == 0 else s if isinstance(s, str) else None for s, d in zip(df.spt, dist)],
         "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
+        "primary": {str(i): p for i, p in system_primary(df, ag).items()},
     }
     with open(out_dir / "meta.json", "w") as f:
         json.dump(meta, f, allow_nan=False)

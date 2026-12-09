@@ -10,16 +10,24 @@ const BP_RP_STOPS = [
   [1.5, [1.0, 0.7, 0.4]],
   [3.0, [1.0, 0.4, 0.25]],
 ];
-const DEFAULTS = { STAR_PX: 6, GLOW: 4, M_GLOW: 8, I_FLOOR: 0.1, M_SAT: 1, M_LIM: 12 };
+const DEFAULTS = { STAR_PX: 6, GLOW: 4, M_GLOW: 8, I_FLOOR: 0.1, M_SAT: 1, M_LIM: 12, TRACK: 0.2 };
 const SETTINGS_KEY = "known-volume-settings";
 const MISSING_ABS_G = 99; // sentinel: NaN isn't reliable in GLSL
-const MIN_DISTANCE_PC = 0.03066; // 0.1 ly
 const LY_PER_PC = 3.26156;
 const AU_PER_LY = 63241;
+const MIN_DISTANCE_PC = 10 / AU_PER_LY / LY_PER_PC; // 10 AU
+const NEAR_PC = 0.01;
+// Wheel zoom of ~1.25x per notch: OrbitControls scales by 0.95^(zoomSpeed * |deltaY| / (100 * floor(dpr))).
+// Provisional: assumes deltaY 48 at dpr 2 until measured on Schuyler's mouse.
+const ZOOM_SPEED = 18;
+const TRACK_SEGMENTS = 64;
+const TRACK_MIN_PX = 2; // tracks smaller than this across would draw as stray dots
+const SCALE_MAX_PX = 120;
 const PICK_PX = 8;
 const GLIDE_MS = 600;
 const KEY_ZOOM = 0.8; // camera distance factor per Page Up
-const VIEW_LY = 1; // camera distance from a double-clicked object after the glide
+const VIEW_LY = 1; // camera distance from a double-clicked object with no companions, after the glide
+const SYSTEM_FILL = 0.7; // a double-clicked system's tracks span this fraction of the shorter screen dimension
 const RING_PX = 10;
 const LABEL_OFFSET = 40; // px right and up from the object to the label's corner (matches #label in index.html)
 const BOX_RADIUS = 14; // matches --radius in index.html
@@ -37,15 +45,15 @@ const GREEK_RE = new RegExp(`[${Object.keys(GREEK).join("")}]`, "g");
 const vertex = `
   attribute vec3 color;
   attribute float absG;
+  attribute float companionOfCentre;
   uniform float uPx;
   uniform float uMode;
-  uniform vec3 uCentre;
   uniform float uRange;
-  uniform float STAR_PX, GLOW, M_GLOW, I_FLOOR, M_SAT, M_LIM;
+  uniform float STAR_PX, GLOW, M_GLOW, I_FLOOR, M_SAT, M_LIM, TRACK;
   varying vec3 vColor;
   varying float vI;
   void main() {
-    if (distance(position, uCentre) > uRange) {
+    if (length(position) > uRange) { // positions are relative to the centre object
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume, so the point isn't drawn
       return;
     }
@@ -60,6 +68,8 @@ const vertex = `
       vI = absG >= 90.0 ? I_FLOOR
         : m > M_LIM ? 0.0
         : I_FLOOR + (1.0 - I_FLOOR) * clamp((M_LIM - m) / (M_LIM - M_SAT), 0.0, 1.0);
+      // Companions of the centre peak at no less than twice the track's grey, so each shows on its track.
+      if (companionOfCentre > 0.5) vI = max(vI, 2.0 * TRACK / max(max(color.r, color.g), color.b));
       gl_PointSize = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0)) * uPx;
     }
     gl_Position = projectionMatrix * mv;
@@ -77,17 +87,37 @@ const fragment = `
       gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r), 1.0);
     }
   }`;
+// One instance per companion: a circle around its primary through the companion, facing Sol.
+const trackVertex = `
+  attribute vec3 centre;
+  attribute vec3 axisU;
+  attribute vec3 axisV;
+  uniform float uRange;
+  uniform float uHalfHeight;
+  void main() {
+    float across = 2.0 * length(axisU) * projectionMatrix[1][1] * uHalfHeight
+      / length((modelViewMatrix * vec4(centre, 1.0)).xyz);
+    if (length(centre) > uRange || across < ${TRACK_MIN_PX.toFixed(1)}) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      return;
+    }
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(centre + position.x * axisU + position.y * axisV, 1.0);
+  }`;
+const trackFragment = `
+  uniform float TRACK;
+  void main() { gl_FragColor = vec4(vec3(TRACK), 1.0); }`;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 2000);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, NEAR_PC, 2000);
 camera.up.set(0, 0, 1);
 camera.position.set(70, -70, 40);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.minDistance = MIN_DISTANCE_PC;
 controls.maxDistance = 1000;
+controls.zoomSpeed = ZOOM_SPEED;
 // Ctrl/Cmd/Shift+arrows rotate by ROTATE_STEP. OrbitControls' own key rotation is a full turn divided by the
 // canvas height in pixels (~0.3°), so this listener must be registered before listenToKeyEvents to pre-empt it.
 addEventListener("keydown", (e) => {
@@ -144,20 +174,60 @@ const bpRp = new Float32Array(buf, 12 * N, N);
 const absG = new Float32Array(buf, 16 * N, N).map((g) => (Number.isNaN(g) ? MISSING_ABS_G : g));
 const typeCode = new Uint8Array(buf, 20 * N, N);
 
+// pos holds absolute positions for all JS logic. The GPU gets positions relative to the centre object (rel,
+// with the Points object moved to the centre), so float32 rounding grows with distance from the centre, not Sol.
+const rel = new Float32Array(3 * N);
 const colors = new Float32Array(3 * N);
 const geometry = new THREE.BufferGeometry();
-geometry.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+geometry.setAttribute("position", new THREE.BufferAttribute(rel, 3));
 geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 geometry.setAttribute("absG", new THREE.BufferAttribute(absG, 1));
+const companionOfCentre = new Float32Array(N);
+geometry.setAttribute("companionOfCentre", new THREE.BufferAttribute(companionOfCentre, 1));
 const material = new THREE.ShaderMaterial({
   vertexShader: vertex,
   fragmentShader: fragment,
-  uniforms: { uPx: { value: devicePixelRatio }, uMode: { value: 0 },
-    uCentre: { value: new THREE.Vector3() }, uRange: { value: NO_LIMIT },
+  uniforms: { uPx: { value: devicePixelRatio }, uMode: { value: 0 }, uRange: { value: NO_LIMIT },
     ...Object.fromEntries(Object.keys(settings).map((k) => [k, { value: settings[k] }])) },
 });
 const points = new THREE.Points(geometry, material);
 scene.add(points);
+
+const companions = Object.entries(meta.primary).map(([c, p]) => [Number(c), p]);
+const primaryOf = new Int32Array(N).fill(-1);
+const companionsOf = new Map();
+for (const [c, p] of companions) {
+  primaryOf[c] = p;
+  companionsOf.set(p, [...(companionsOf.get(p) ?? []), c]);
+}
+const unitCircle = new Float32Array(3 * TRACK_SEGMENTS);
+for (let k = 0; k < TRACK_SEGMENTS; k++) {
+  unitCircle[3 * k] = Math.cos(2 * Math.PI * k / TRACK_SEGMENTS);
+  unitCircle[3 * k + 1] = Math.sin(2 * Math.PI * k / TRACK_SEGMENTS);
+}
+const trackCentre = new Float32Array(3 * companions.length);
+const axisU = new Float32Array(3 * companions.length);
+const axisV = new Float32Array(3 * companions.length);
+const toCompanion = new THREE.Vector3();
+const primaryDir = new THREE.Vector3();
+companions.forEach(([c, p], k) => {
+  primaryDir.fromArray(pos, 3 * p);
+  toCompanion.fromArray(pos, 3 * c).sub(primaryDir).toArray(axisU, 3 * k);
+  primaryDir.normalize().cross(toCompanion).toArray(axisV, 3 * k);
+});
+const trackGeometry = new THREE.InstancedBufferGeometry();
+trackGeometry.setAttribute("position", new THREE.BufferAttribute(unitCircle, 3));
+trackGeometry.setAttribute("centre", new THREE.InstancedBufferAttribute(trackCentre, 3));
+trackGeometry.setAttribute("axisU", new THREE.InstancedBufferAttribute(axisU, 3));
+trackGeometry.setAttribute("axisV", new THREE.InstancedBufferAttribute(axisV, 3));
+const tracks = new THREE.LineLoop(trackGeometry, new THREE.ShaderMaterial({
+  vertexShader: trackVertex,
+  fragmentShader: trackFragment,
+  uniforms: { uRange: material.uniforms.uRange, TRACK: material.uniforms.TRACK, uHalfHeight: { value: innerHeight / 2 } },
+  depthWrite: false,
+}));
+tracks.frustumCulled = false; // three culls by the base circle's bounding sphere, which ignores the instances
+scene.add(tracks);
 
 let mode = "type";
 function encode(m) {
@@ -183,14 +253,32 @@ function apparentMag(i) {
     pos[3 * i + 2] - camera.position.z), 1e-6);
   return absG[i] + 5 * Math.log2(d / 10) * 0.30103;
 }
-const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM;
+const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primaryOf[i] === centre;
+const separation = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1],
+  pos[3 * a + 2] - pos[3 * b + 2]);
 
 let centre = meta.name.indexOf("Sol");
 let selected = -1;
 let range = NO_LIMIT;
-material.uniforms.uCentre.value.fromArray(pos, 3 * centre);
-const inRange = (i) => Math.hypot(pos[3 * i] - pos[3 * centre], pos[3 * i + 1] - pos[3 * centre + 1],
-  pos[3 * i + 2] - pos[3 * centre + 2]) <= range;
+
+function rebase() {
+  const c = pos.subarray(3 * centre, 3 * centre + 3);
+  for (let k = 0; k < 3 * N; k++) rel[k] = pos[k] - c[k % 3];
+  companions.forEach(([, p], k) => {
+    for (let j = 0; j < 3; j++) trackCentre[3 * k + j] = pos[3 * p + j] - c[j];
+  });
+  geometry.attributes.position.needsUpdate = true;
+  geometry.computeBoundingSphere(); // three caches it; raycasting and culling use it
+  trackGeometry.attributes.centre.needsUpdate = true;
+  companionOfCentre.fill(0);
+  for (const k of companionsOf.get(centre) ?? []) companionOfCentre[k] = 1;
+  geometry.attributes.companionOfCentre.needsUpdate = true;
+  points.position.fromArray(c);
+  tracks.position.fromArray(c);
+}
+rebase();
+
+const inRange = (i) => separation(i, centre) <= range;
 const visible = (i) => inRange(i) && (mode === "type" || drawn(i));
 
 const centreBox = document.getElementById("centre");
@@ -296,13 +384,23 @@ let glide = null;
 const ease = (t) => t * t * (3 - 2 * t);
 const step = new THREE.Vector3();
 const offset = new THREE.Vector3();
+// Camera distance that frames i's system (its tracks around the primary) with margin; VIEW_LY for a lone object.
+function viewDistance(i) {
+  const p = primaryOf[i] >= 0 ? primaryOf[i] : i;
+  const members = companionsOf.get(p);
+  if (!members) return VIEW_LY / LY_PER_PC;
+  const radius = separation(i, p) + Math.max(...members.map((c) => separation(c, p)));
+  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
+  return Math.max(MIN_DISTANCE_PC, radius / (SYSTEM_FILL * tanHalfFov));
+}
 function goTo(i) {
   centre = i;
   selected = -1;
-  material.uniforms.uCentre.value.fromArray(pos, 3 * i);
+  rebase();
   glide = {
     delta: new THREE.Vector3().fromArray(pos, 3 * i).sub(controls.target),
     r0: camera.position.distanceTo(controls.target),
+    r1: viewDistance(i),
     t0: performance.now(),
     e: 0,
   };
@@ -415,7 +513,24 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  tracks.material.uniforms.uHalfHeight.value = innerHeight / 2;
 });
+
+const scaleBar = document.getElementById("scale-bar");
+const scaleLabel = document.getElementById("scale-label");
+// Largest of 1, 2 or 5 times a power of ten that's no bigger than x.
+function roundDown(x) {
+  const p = 10 ** Math.floor(Math.log10(x));
+  return [5 * p, 2 * p, p].find((v) => v <= x);
+}
+// The bar measures lengths at the orbit target's distance; units follow distText (AU under 0.1 ly).
+function placeScale(targetDist) {
+  const pxPerPc = innerHeight / (2 * targetDist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  const maxLy = SCALE_MAX_PX / pxPerPc * LY_PER_PC;
+  const [len, unit, perLy] = maxLy < 0.1 ? [roundDown(maxLy * AU_PER_LY), "AU", AU_PER_LY] : [roundDown(maxLy), "ly", 1];
+  scaleBar.style.width = `${len / perLy / LY_PER_PC * pxPerPc}px`;
+  scaleLabel.textContent = `${+len.toPrecision(1)} ${unit}`;
+}
 
 renderer.setAnimationLoop(() => {
   if (glide) {
@@ -424,12 +539,17 @@ renderer.setAnimationLoop(() => {
     step.copy(glide.delta).multiplyScalar(e - glide.e);
     offset.subVectors(camera.position, controls.target);
     controls.target.add(step);
-    const r = glide.r0 + (VIEW_LY / LY_PER_PC - glide.r0) * e;
+    const r = glide.r0 + (glide.r1 - glide.r0) * e;
     camera.position.copy(controls.target).add(offset.setLength(r));
     controls.update();
     glide.e = e;
     if (t === 1) glide = null;
   }
+  // A fixed near plane would clip the target once the camera is closer than it (minimum distance is 10 AU).
+  const targetDist = camera.position.distanceTo(controls.target);
+  camera.near = Math.min(NEAR_PC, targetDist / 100);
+  camera.updateProjectionMatrix();
   renderer.render(scene, camera);
   placeOverlays();
+  placeScale(targetDist);
 });

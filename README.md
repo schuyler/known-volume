@@ -56,10 +56,14 @@ points, in galactic coordinates with Sol at the origin. The red axis points at
 the Galactic Centre, blue at the north galactic pole, and green at l = 90°.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate 2° a press
-(Ctrl-arrows too, outside macOS), and Page Up/Down zoom. The closest you can get
-is a tenth of a light-year from whatever you're orbiting.
-Double-click a point and the view glides over to orbit it from 1 ly away. A
-crosshair marks the object in the top box, and stays on it if you pan away (but
+(Ctrl-arrows too, outside macOS), and Page Up/Down zoom; a notch of the scroll
+wheel zooms about as much as a Page Up. The closest you can get is 10 AU from
+whatever you're orbiting, close enough to pick out pairs a few AU apart.
+The scale bar at the bottom right shows a round length (in AU under a tenth of a
+light-year, light-years above) at the distance of whatever you're orbiting.
+Double-click a point and the view glides over to orbit it, close enough to
+frame its system's orbit circles (see below), or from 1 ly away if it has none.
+A crosshair marks the object in the top box, and stays on it if you pan away (but
 not if it's too faint to be drawn from where you are).
 
 The search box at the bottom finds things by name, so you don't have to hunt
@@ -70,20 +74,21 @@ names that start with what you typed, then the rest, brightest-from-Earth first
 within each. Arrow keys and Enter pick from the list, or click; either way the
 view glides over as if you'd double-clicked. Escape clears it.
 
-Under it, the view range slider hides everything farther than a given distance
-from the object in the top box, from 10 ly out to "all". It's logarithmic, so
-half its travel covers the nearest 58 ly or so. Hidden objects can't be clicked.
-The setting isn't saved; every visit starts at "all".
+Below that, in a box of its own, the view range slider hides everything
+farther than a given distance from the object in the top box, from 10 ly out to
+"all". It's logarithmic, so half its travel covers the nearest 58 ly or so.
+Hidden objects can't be clicked. The setting isn't saved; every visit starts at
+"all".
 
 The box at the top of the screen names the last thing you double-clicked or
 searched for (Sol to begin with) and, unless it's Sol, how far it is from Sol.
 Click a point (if several sit under the cursor, the brightest wins) and a box
 like it appears beside the point, tied to it by a line, with the distance from
-the object in the top box; click empty sky to close it. Each box gives the name, then one line
-with "Variable" or "Binary" if the name comes from one of those catalogues, the
-type (unless it's an ordinary star), the spectral type, the absolute magnitude
-("Mag", G or failing that V) and a rough distance (in AU under a tenth of a
-light-year), then any planets. Where several objects share a position, they're
+the object in the top box; click empty sky to close it. Each box gives the
+name, then one line with "Variable" or "Binary" if the name comes from one of
+those catalogues, the type (unless it's an ordinary star), the spectral type,
+the absolute magnitude ("Mag", G or failing that V) and a rough distance (in AU
+under a tenth of a light-year), then any planets. Where several objects share a position, they're
 all listed. Planets aren't drawn, since they'd sit right on top of their hosts.
 
 Names are SIMBAD's, written out the way they'd be in print: `* kap01 Scl B`
@@ -99,6 +104,18 @@ them along the line of sight by far more than their real separation (a median
 of about 70,000 AU, against about 400 AU on the sky), so this way a pair shows
 up as a pair once you zoom in close. It does mean a companion's distance is its
 system's: Rigel Kentaurus and Toliman (α Cen A and B) sit at Proxima's 4.2 ly.
+
+Each companion gets a faint grey circle around the brightest member of its
+system, through the companion and facing Sol. Don't read it as the orbit: the
+database has no orbits for stars, only where they sit on the sky, so the circle
+is just the separation you'd see from here, and the real orbit is probably
+bigger and tilted. In a triple or bigger, every companion circles the brightest
+star. Systems where no member has a magnitude, so there's no telling which is
+brightest, get no circles. Circles too small to make out aren't drawn. The ☰
+menu's track brightness slider sets how faint they are. While you're centred on
+a system's primary, its companions are drawn at least twice as bright as their
+circles, even ones too faint to see otherwise or with no magnitude at all, so
+each one shows up on its circle.
 
 Every object is a point of light, coloured by BP−RP and as bright as it would
 look from where the camera is, so stars brighten as you fly toward them. Points

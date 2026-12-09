@@ -116,6 +116,23 @@ def test_system_distance():
     assert ev.system_distance(df).tolist() == [11.0, 11.0, 11.0, 20.0]
 
 
+def test_system_primary(tmp_path):
+    path = tmp_path / "objects.parquet"
+    pd.DataFrame([
+        row("x", "NoMag", system_id="s", gmag=np.nan),  # first, so a NaN-blind argmin would pick it
+        row("y", "Faint", system_id="s", gmag=9.0, ra=10.001),
+        row("z", "Bright", system_id="s", gmag=7.0, ra=10.002),
+        row("p", "P", system_id="t", gmag=np.nan),
+        row("q", "Q", system_id="t", gmag=np.nan, ra=10.003),
+        row("solo", "Solo"),
+    ]).to_parquet(path)
+    df, planets = ev.load_objects(path)
+    assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
+    ev.write_viewer_data(df, planets, tmp_path)
+    meta, _ = decode(tmp_path)
+    assert meta["primary"] == {"0": 2, "1": 2}
+
+
 def test_photometry_fallbacks(tmp_path):
     path = tmp_path / "objects.parquet"
     pd.DataFrame([
