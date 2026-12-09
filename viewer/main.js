@@ -156,7 +156,6 @@ addEventListener("keydown", (e) => {
 });
 
 const scene = new THREE.Scene();
-scene.add(new THREE.AxesHelper(10));
 
 function bpRpColor(v) {
   if (Number.isNaN(v)) return NEUTRAL;
@@ -284,7 +283,8 @@ const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primar
 const separation = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1],
   pos[3 * a + 2] - pos[3 * b + 2]);
 
-let centre = meta.name.indexOf("Sol");
+const sol = meta.name.indexOf("Sol");
+let centre = sol;
 let selected = -1;
 let range = NO_LIMIT;
 
@@ -314,6 +314,7 @@ const centreBox = document.getElementById("centre");
 const label = document.getElementById("label");
 const mark = document.getElementById("mark");
 const crosshair = document.getElementById("crosshair");
+const solRing = document.getElementById("sol-ring");
 const ring = document.getElementById("ring");
 const line = document.getElementById("line");
 ring.setAttribute("r", RING_PX);
@@ -376,6 +377,10 @@ function placeOverlays() {
   const c = visible(centre) ? screenTranslate(centre) : null;
   crosshair.style.display = c ? "" : "none";
   if (c) crosshair.style.transform = c;
+  // Not gated on visible(): the ring has to find Sol even where it's too faint to draw.
+  const s = centre !== sol ? screenTranslate(sol) : null;
+  solRing.style.display = s ? "" : "none";
+  if (s) solRing.style.transform = s;
 }
 
 function pick(event) {

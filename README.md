@@ -53,8 +53,7 @@ after a build. The page
 pulls three.js from jsDelivr, so it needs an internet connection.
 
 It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
-points, in galactic coordinates with Sol at the origin. The red axis points at
-the Galactic Centre, blue at the north galactic pole, and green at l = 90°.
+points, in galactic coordinates with Sol at the origin.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate 2° a press
 (Ctrl-arrows too, outside macOS), and Page Up/Down zoom; a notch of the scroll
@@ -70,7 +69,9 @@ Double-click a point and the view glides over to orbit it, close enough to
 frame its system's circles or its planets' orbits (see below), whichever is
 bigger, or from 1 ly away if it has neither.
 A crosshair marks the object in the top box, and stays on it if you pan away (but
-not if it's too faint to be drawn from where you are).
+not if it's too faint to be drawn from where you are). When the top box
+shows anything other than Sol, a gold ring marks where home is, even from far
+enough out that Sol itself is too faint to see.
 
 The search box at the bottom finds things by name, so you don't have to hunt
 for them. It matches anywhere in the name, ignoring case, and you can spell the

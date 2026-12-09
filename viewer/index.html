@@ -42,6 +42,8 @@
   #label { left: 40px; bottom: 40px; width: max-content; }
   #crosshair { position: absolute; top: 0; left: 0; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
   #crosshair line { stroke: var(--stroke); stroke-width: 1.5; }
+  #sol-ring { position: absolute; top: 0; left: 0; overflow: visible; width: 1px; height: 1px; pointer-events: none; }
+  #sol-ring circle { fill: none; stroke: #d4af37; stroke-width: 1.5; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -51,6 +53,7 @@
 </script>
 </head>
 <body>
+<svg id="sol-ring" style="display: none"><circle r="14"/></svg>
 <button id="menu-button" title="Stellar settings">&#9776;</button>
 <div id="menu">
   <label>point size<br><input type="range" data-key="STAR_PX" min="1" max="10" step="0.5"><span></span></label>
