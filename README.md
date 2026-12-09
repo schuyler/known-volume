@@ -48,7 +48,8 @@ uv run python -m http.server -d viewer
 ```
 
 Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
-and writes about 19 MB to `viewer/data/`, so rerun it after a build. The page
+and its `_members` table and writes about 21 MB to `viewer/data/`, so rerun it
+after a build. The page
 pulls three.js from jsDelivr, so it needs an internet connection.
 
 It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
@@ -73,11 +74,22 @@ not if it's too faint to be drawn from where you are).
 
 The search box at the bottom finds things by name, so you don't have to hunt
 for them. It matches anywhere in the name, ignoring case, and you can spell the
-Greek out: "zeta hydri" finds ζ Hydri, "omicron2 ori" finds ο² Orionis. Planet
-names work too and take you to the host star. Exact matches come first, then
-names that start with what you typed, then the rest, brightest-from-Earth first
-within each. Arrow keys and Enter pick from the list, or click; either way the
-view glides over as if you'd double-clicked. Escape clears it.
+Greek out: "zeta hydri" finds ζ Hydri, "omicron2 ori" finds ο² Orionis. An
+object's other catalogue names work as well: "GJ 570 D" finds Gliese 570D and
+"HIP 2" finds HD 224690, and the list shows the name you matched with the
+object's own name after it in brackets. Gaia source IDs are the exception;
+they're searchable only where one is the name the viewer shows. Survey
+designations also match in the short form papers use, hours and minutes of
+right ascension and degrees and arcminutes of declination, with or without the
+J: "WISE 0855-0714" and "WISE J0855-0714" both find WISE J085510.83-071442.5.
+In the short form, a survey's prefix variants count as the survey (WISEA and
+WISEPC as WISE, 2MASSW as 2MASS, and so on), and Pan-STARRS's decimal names
+shorten to one decimal of right ascension and whole degrees of declination, as
+in "PSO J243.9+67". Planet names work too and take you to the host star. Exact
+matches come first, then names that start with what you typed, then the rest,
+brightest-from-Earth first within each, and each object appears once. Arrow
+keys and Enter pick from the list, or click; either way the view glides over as
+if you'd double-clicked. Escape clears it.
 
 Below that, in a box of its own, the view range slider hides everything
 farther than a given distance from the object in the top box, from 10 ly out to

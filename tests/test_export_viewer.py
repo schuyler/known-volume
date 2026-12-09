@@ -13,10 +13,12 @@ DB = ROOT / "db" / "known_volume_100pc.parquet"
 
 
 def row(object_id, name, type_="star", ra=10.0, dec=20.0, dist=5.0, gmag=8.0, bp_rp=1.0, spt="K2", host_id=None,
-        vmag=np.nan, system_id=None, parallax_error=0.1, orb_a_au=np.nan):
+        vmag=np.nan, system_id=None, parallax_error=0.1, orb_a_au=np.nan, simbad_main_id=None, gj=None,
+        hip=pd.NA):
     return dict(object_id=object_id, name=name, type=type_, ra=ra, dec=dec, distance_pc=dist,
                 gmag=gmag, bp_rp=bp_rp, spt=spt, host_id=host_id, vmag=vmag,
-                system_id=system_id or object_id, parallax_error=parallax_error, orb_a_au=orb_a_au)
+                system_id=system_id or object_id, parallax_error=parallax_error, orb_a_au=orb_a_au,
+                simbad_main_id=simbad_main_id, gj=gj, hip=hip)
 
 
 @pytest.fixture
@@ -60,11 +62,12 @@ def test_roundtrip(frame, tmp_path):
     assert planets == {1: ["Alpha b", "Alpha c"]}
     assert orbits == {1: [1.5]}
     out = tmp_path / "out"
-    ev.write_viewer_data(df, planets, orbits, out)
+    ev.write_viewer_data(df, planets, orbits, {1: ["A b"]}, out)
     meta, d = decode(out)
     assert meta["count"] == 3 and meta["name"] == ["Sol", "Alpha", "Beta"]
     assert meta["spt"] == ["Yellow dwarf (G2)", None, "Orange dwarf (K2)"]  # Sol's comes from SUN_SPT
     assert meta["orbits"] == {"1": [1.5]}
+    assert meta["alt"] == {"1": ["A b"]}
     assert meta["planets"] == {"1": ["Alpha b", "Alpha c"]}
     np.testing.assert_allclose(d["pos"], ev.galactic_xyz(df.ra, df.dec, df.distance_pc))
     assert d["type"].tolist() == [0, 0, 2]
@@ -95,7 +98,7 @@ def test_readable_spt(spt, abs_g, expected):
 
 def test_sun_record(frame, tmp_path):
     df, planets, orbits = ev.load_objects(frame)
-    ev.write_viewer_data(df, planets, orbits, tmp_path)
+    ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     _, d = decode(tmp_path)
     assert d["abs_g"][0] == np.float32(4.67) and d["bp_rp"][0] == np.float32(0.82)
     assert d["pos"][0].tolist() == [0, 0, 0]
@@ -121,6 +124,53 @@ def test_display_name():
     assert ev.display_name("lambda Ori X-1") == "λ Ori X-1"
     assert ev.display_name("Speedy Mic") == "Speedy Mic"
     assert ev.display_name("Sun") == "Sol"
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("WISE J085510.83-071442.5", "WISE J0855-0714"),
+    ("WISEA J000131.93-084126.9", "WISE J0001-0841"),
+    ("WISEPC J140518.40+553421.4", "WISE J1405+5534"),
+    ("WISEPA J061135.13-041024.0", "WISE J0611-0410"),
+    ("WISEP J060738.65+242953.4", "WISE J0607+2429"),
+    ("WISEU J050305.68-564834.0", "WISE J0503-5648"),
+    ("2MASSW J0015447+351603", "2MASS J0015+3516"),
+    ("2MASSI J0003422-282241", "2MASS J0003-2822"),
+    ("DENIS-P J003006.2-373948", "DENIS J0030-3739"),
+    ("SDSSp J005406.55-003101.8", "SDSS J0054-0031"),
+    ("CWISEP J040235.55-265145.4", "CWISE J0402-2651"),
+    ("CWISER J021550.96+674017.2", "CWISE J0215+6740"),
+    ("PSO J000.2794+16.6237", "PSO J000.2+16"),
+    ("PSO J243.9421+67.2075", "PSO J243.9+67"),
+    ("WISE J085510.83-071442.5 B", "WISE J0855-0714 B"),
+    ("[SLS2012] PYC J00025+3422N", "[SLS2012] PYC J0002+3422N"),
+    ("LSPM J0000+7924", "LSPM J0000+7924"),
+    ("ATO J123.4567+12.3456", None),
+])
+def test_short_designation(name, expected):
+    assert ev.short_designation(name) == expected
+
+
+def test_alternate_names():
+    df = pd.DataFrame([
+        row("sun", "Sun"),
+        row("a", "WISE J085510.83-071442.5", simbad_main_id="NAME  Fancy  Star", gj="GJ 570 D", hip=2),
+        row("b", "Beta", simbad_main_id="* kap01 Scl"),
+        row("g", "Gaia DR3 1", simbad_main_id="Gaia DR3 1"),
+        row("none", "Lonely"),
+    ])
+    members = pd.DataFrame([
+        ("x", 0, "WISEA J085510.74-071442.5", "a", None),
+        ("y", 1, "Gaia DR3 5", "a", None),
+        ("y", 2, "Gaia DR2 6", "a", None),
+        ("z", 3, "Dropped dup", "b", "duplicate"),
+        ("x", 6, "2MASS J01234567+1234567", "b", None),
+        ("z", 4, "Sun", "sun", None),
+        ("z", 5, "Orphan", "elsewhere", None),
+    ], columns=["src", "src_row", "src_name", "object_id", "drop_reason"])
+    assert ev.alternate_names(df, members) == {
+        1: ["Fancy Star", "GJ 570 D", "HIP 2", "WISE J0855-0714", "WISEA J085510.74-071442.5"],
+        2: ["2MASS J0123+1234", "2MASS J01234567+1234567", "Dropped dup", "κ¹ Sculptoris"],
+    }
 
 
 def test_catalogue_tag():
@@ -151,7 +201,7 @@ def test_system_primary(tmp_path):
     ]).to_parquet(path)
     df, planets, orbits = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
-    ev.write_viewer_data(df, planets, orbits, tmp_path)
+    ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     meta, _ = decode(tmp_path)
     assert meta["primary"] == {"0": 2, "1": 2}
 
@@ -165,7 +215,7 @@ def test_photometry_fallbacks(tmp_path):
         row("n", "Nothing", gmag=np.nan, bp_rp=np.nan, spt=None),
     ]).to_parquet(path)
     df, planets, orbits = ev.load_objects(path)
-    ev.write_viewer_data(df, planets, orbits, tmp_path)
+    ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     _, d = decode(tmp_path)
     np.testing.assert_allclose(d["abs_g"][0], 1.5, rtol=1e-6)
     np.testing.assert_allclose(d["bp_rp"][:3], [0.0, 0.15, 0.0], rtol=1e-6)

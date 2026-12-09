@@ -46,6 +46,12 @@ Tel Telescopii|Tri Trianguli|TrA Trianguli Australis|Tuc Tucanae|UMa Ursae Major
 Vir Virginis|Vol Volantis|Vul Vulpeculae""".split("|"))
 # Only a trailing constellation (plus component and planet letters) is a designation's; catalogue names keep theirs.
 CONSTELLATION = re.compile(r" (" + "|".join(GENITIVE) + r")((?: [A-Z][a-z]?| AB)?(?: [b-z])?)$")
+FAMILY = {**dict.fromkeys(["WISEA", "WISEPC", "WISEPA", "WISEP", "WISEU"], "WISE"),
+          **dict.fromkeys(["2MASSW", "2MASSI"], "2MASS"), "DENIS-P": "DENIS", "SDSSp": "SDSS",
+          **dict.fromkeys(["CWISEP", "CWISER"], "CWISE")}
+SEXAGESIMAL = re.compile(r"^(.+?) ?J(\d{4})\d*(\.\d+)?([+-])(\d{4})\d*(\.\d+)?(.*)$")
+PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
+GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
 
 
 def superscript(digits):
@@ -58,6 +64,29 @@ def display_name(name):
     if not name.startswith("Speedy"):  # "Speedy Mic" is BO Mic's nickname, not a designation
         name = CONSTELLATION.sub(lambda m: " " + GENITIVE[m[1]] + m[2], name)
     return "Sol" if name == "Sun" else re.sub(r"^(V\*|\*\*|\*) +", "", name)
+
+
+def short_designation(name):
+    if m := SEXAGESIMAL.match(name):
+        return f"{FAMILY.get(m[1], m[1])} J{m[2]}{m[4]}{m[5]}{m[7]}"
+    if m := PSO.match(name):
+        return f"PSO J{m[1]}{m[2]}{m[3]}"
+    return None
+
+
+def alternate_names(df, members):
+    """Row of df -> sorted alternate names and short forms, in display form; rows with none are left out."""
+    src_names = members.groupby("object_id").src_name.agg(list)
+    shown = lambda n: " ".join(display_name(re.sub(r"^NAME ", "", n)).split())
+    alt = {}
+    for i, (oid, name, main, gj, hip) in enumerate(zip(df.object_id, df.name, df.simbad_main_id, df.gj, df.hip)):
+        candidates = [*src_names.get(oid, []), main, gj, f"HIP {hip}" if pd.notna(hip) else None]
+        names = {shown(n) for n in candidates if isinstance(n, str) and not GAIA_ID.match(n)}
+        own = shown(name)
+        names = {x for n in names | {own} for x in (n, short_designation(n)) if x and x != own}
+        if names:
+            alt[i] = sorted(names)
+    return alt
 
 
 def catalogue_tag(name):
@@ -145,7 +174,7 @@ def system_primary(df, mags):
     return {i: int(p) for i, p in enumerate(primary) if pd.notna(p) and p != i}
 
 
-def write_viewer_data(df, planets_by_host, orbits_by_host, out_dir):
+def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     dist = system_distance(df)
     pos = galactic_xyz(df.ra, df.dec, dist)
@@ -166,6 +195,7 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, out_dir):
         "spt": [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)],
         "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
         "orbits": {str(i): a for i, a in orbits_by_host.items()},
+        "alt": {str(i): names for i, names in alt_names.items()},
         "primary": {str(i): p for i, p in system_primary(df, ag).items()},
     }
     with open(out_dir / "meta.json", "w") as f:
@@ -174,7 +204,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, out_dir):
 
 def main():
     df, planets_by_host, orbits_by_host = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
-    write_viewer_data(df, planets_by_host, orbits_by_host, ROOT / "viewer" / "data")
+    members = pd.read_parquet(ROOT / "db" / "known_volume_100pc_members.parquet")
+    write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, members), ROOT / "viewer" / "data")
     print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
 
 

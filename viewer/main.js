@@ -447,25 +447,35 @@ renderer.domElement.addEventListener("dblclick", (e) => {
 });
 
 const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
-  .replace(GREEK_RE, (c) => GREEK[c]).replace(/\s+/g, " ").trim();
+  .replace(GREEK_RE, (c) => GREEK[c]).replace(/\s+/g, " ").trim()
+  .replace(/\u2212/g, "-").replace(/(?<![^ ])j(?=\d|$)/g, "");
 // Brightness as seen from Sol orders the results; Sol's distance of 0 puts it first.
 const solMag = Array.from({ length: N }, (_, i) =>
   absG[i] + 5 * Math.log10(Math.hypot(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) / 10));
-const index = meta.name.map((name, i) => ({ key: norm(name), name, i }));
+// obj is what a result stands for: an object appears once, but a host and its planets are separate results.
+const index = meta.name.map((name, i) => ({ key: norm(name), name, i, obj: i }));
+for (const [row, names] of Object.entries(meta.alt)) {
+  for (const a of names) index.push({ key: norm(a), name: `${a} (${meta.name[row]})`, i: Number(row), obj: Number(row) });
+}
 for (const [host, names] of Object.entries(meta.planets)) {
-  for (const p of names) index.push({ key: norm(p), name: `${p} (${meta.name[host]})`, i: Number(host) });
+  for (const p of names) index.push({ key: norm(p), name: `${p} (${meta.name[host]})`, i: Number(host), obj: index.length });
 }
 index.sort((a, b) => solMag[a.i] - solMag[b.i]);
 
 function search(q) {
   const buckets = [[], [], []]; // exact, prefix, substring
+  const seen = [new Set(), new Set(), new Set()];
   for (const entry of index) {
     const at = entry.key.indexOf(q);
     if (at < 0) continue;
-    const bucket = buckets[entry.key === q ? 0 : at === 0 ? 1 : 2];
-    if (bucket.length < MAX_RESULTS) bucket.push(entry);
+    const b = entry.key === q ? 0 : at === 0 ? 1 : 2;
+    if (seen[b].size < MAX_RESULTS && !seen[b].has(entry.obj)) {
+      seen[b].add(entry.obj);
+      buckets[b].push(entry);
+    }
   }
-  return buckets.flat().slice(0, MAX_RESULTS);
+  const done = new Set();
+  return buckets.flat().filter((e) => !done.has(e.obj) && done.add(e.obj)).slice(0, MAX_RESULTS);
 }
 
 const searchBox = document.getElementById("search");

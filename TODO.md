@@ -57,10 +57,6 @@
   afar; only the click label says so until you're close enough to see their
   orbit circles.
 
-- **Search by short designation.** Search matches substrings of full names, so
-  "WISE 0855-0714" doesn't find WISE J085510.83-071442.5 (you have to type
-  "J0855"). Index the usual HHMM±DDMM short form of survey designations (WISE,
-  2MASS, PSO and so on) too.
 - **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
   close to a large orbit, at the 0.05 AU minimum, the corners show.
 - **Frame a companion's planets.** Double-clicking a primary frames its
@@ -75,12 +71,12 @@
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
-- **Smaller meta.json.** It's 12.8 MB, mostly text that says little. Half the
+- **Smaller meta.json.** It's 14.5 MB, mostly text that says little. Half the
   names are "Gaia DR3 " plus a 19-digit ID (4.7 MB), and `tag` and `spt` hold
   one entry per object although 99.7% and 77% of them are null (4.7 MB between
   them). Sparse `{row: value}` maps for `tag` and `spt`, and Gaia IDs in binary
-  with the label built in the viewer, would bring it to about 5.4 MB of JSON
-  (1.3 MB gzipped) plus 1.2 MB of binary IDs.
+  with the label built in the viewer, would bring it to about 7.2 MB of JSON
+  (1.8 MB of it the search's alternate names) plus 1.2 MB of binary IDs.
 
 - **Pixel ratio.** Point sizes are fixed to the screen's pixel ratio at page
   load, so moving the window to a display with a different ratio sizes them
