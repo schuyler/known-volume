@@ -7,6 +7,35 @@
   export could then drop its hardcoded Sun constants and get absolute G by
   treating the Sun's distance as 1 AU, which works out to the same 4.67. This
   needs a full rebuild.
+- **Duplicate planets.** Eight planets appear twice, once as an
+  UltracoolSheet object and once as a NASA planet attached to a different
+  SIMBAD target: AB Pic b, WD 0806-661 b, b Cen AB b, HIP 99770 b, 2MASS
+  J2236+4751 b, VHS 1256-1257 b, 2MASS J0122-2439 b and 2MASS J2126-8140.
+  Each should be one object.
+- **Duplicate ultracool objects.** UltracoolSheet rows at 20–100 pc that are a
+  Kirkpatrick object under another name stay separate rows, e.g. PSO
+  J243.9421+67.2075 and CWISE J161546.07+671227.4.
+- **Gaia IDs for 13 census objects.** Twelve brown dwarfs and an M7 star in the
+  census have no Gaia ID of their own and don't adopt the one on the
+  UltracoolSheet row that names them (e.g. WISEPC J004928.48+044100.1), so
+  they miss their Gaia astrometry. A census object with no Gaia ID should take
+  a name-joined row's.
+- **Lost census brown dwarfs.** GJ 570 D (T8, 5.9 pc) and CFBDS J213926+022023
+  (L8.5+T3.5, 9.9 pc) aren't in the database. Inside 10 pc a Kirkpatrick
+  object that shares no ID with a Reylé row is dropped; 129 of the 131 dropped
+  that way are in the database under their Reylé names, but these two aren't
+  anywhere (only GJ 570 C made it). Match by SIMBAD identity before dropping,
+  and find out why no Reylé row carries GJ 570 D.
+- **Low-precision ultracool objects dropped.** Six objects whose only parallax
+  inside 20 pc comes from the UltracoolSheet or the GCNS missing table, with
+  7–18 mas errors, aren't in the Kirkpatrick census and get dropped outright
+  instead of placed at their own distance: 2MASS J23312378-4718274 (T5),
+  2MASS J00345684-0706013 (L4), 2MASS J06395596-7418446 (L5), CWISEP
+  J102201.27+145520.2, CWISEP J203821.53-064930.9 and LP 467-16.
+- **SIMBAD-rounded proper motions.** SIMBAD quotes Gaia proper motions with
+  rounded errors, which come out smaller, so about 172k rows credit `pm_src`
+  to `simbad` for what are Gaia values. Either count equal-after-rounding as a
+  tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
@@ -40,6 +69,10 @@
   afar; only the click label says so until you're close enough to see their
   orbit circles.
 
+- **Search by short designation.** Search matches substrings of full names, so
+  "WISE 0855-0714" doesn't find WISE J085510.83-071442.5 (you have to type
+  "J0855"). Index the usual HHMM±DDMM short form of survey designations (WISE,
+  2MASS, PSO and so on) too.
 - **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
   close to a large orbit, at the 0.05 AU minimum, the corners show.
 - **Frame a companion's planets.** Double-clicking a primary frames its
