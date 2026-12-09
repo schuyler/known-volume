@@ -684,6 +684,19 @@ def primary_links(contribs, objects, resolved):
     return pd.DataFrame(rows, columns=["object_id", "host_id", "src_row", "src_name"])
 
 
+PAIR_MAX_SIGMA = 5
+PAIR_MAX_DIST_PC = 1
+
+
+def _too_far_apart(pairs, objects):
+    o = objects.set_index("object_id")[["parallax", "parallax_error"]].astype(float)  # the Sun row makes them object
+    a, b = o.loc[pairs.a], o.loc[pairs.b]
+    dplx = np.abs(a.parallax.to_numpy() - b.parallax.to_numpy())
+    sigma = dplx / np.hypot(a.parallax_error.to_numpy(), b.parallax_error.to_numpy())
+    dist = np.abs(1000 / a.parallax.to_numpy() - 1000 / b.parallax.to_numpy())
+    return (sigma > PAIR_MAX_SIGMA) & (dist > PAIR_MAX_DIST_PC)
+
+
 def system_pairs(contribs, objects, gcns_pairs, elbadry, links, children_pairs):
     ident = _ident_map(objects)
     pairs = []
@@ -693,10 +706,13 @@ def system_pairs(contribs, objects, gcns_pairs, elbadry, links, children_pairs):
         pairs += [(ids[0], x) for x in ids[1:]]
     gp = gcns_pairs[(gcns_pairs.bound == 1) & (gcns_pairs.Hyades == 0) & (gcns_pairs.Coma == 0)]
     eb = elbadry[elbadry.R < 0.1]
+    wide = []
     for s1, s2 in list(zip(gp.SourceID1, gp.SourceID2)) + list(zip(eb.Source1, eb.Source2)):
         a, b = ident.get(f"gaia:{int(s1)}"), ident.get(f"gaia:{int(s2)}")
         if a and b:
-            pairs.append((a, b))
+            wide.append((a, b))
+    wide = pd.DataFrame(wide, columns=["a", "b"])
+    pairs += list(wide[~_too_far_apart(wide, objects)].itertuples(index=False, name=None))
     for a, b in zip(links.object_id, links.host_id):
         if pd.notna(b):
             pairs.append((a, b))

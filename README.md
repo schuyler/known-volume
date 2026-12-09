@@ -48,7 +48,7 @@ uv run python -m http.server -d viewer
 ```
 
 Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
-and writes about 16 MB to `viewer/data/`, so rerun it after a build. The page
+and writes about 19 MB to `viewer/data/`, so rerun it after a build. The page
 pulls three.js from jsDelivr, so it needs an internet connection.
 
 It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
@@ -57,12 +57,17 @@ the Galactic Centre, blue at the north galactic pole, and green at l = 90°.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate 2° a press
 (Ctrl-arrows too, outside macOS), and Page Up/Down zoom; a notch of the scroll
-wheel zooms about as much as a Page Up. The closest you can get is 10 AU from
-whatever you're orbiting, close enough to pick out pairs a few AU apart.
+wheel zooms about as much as a Page Up, and a trackpad pinch zooms at a quarter
+of the scroll rate. When a slider has focus, the arrow keys and Page Up/Down
+move the slider instead of the camera; click the sky to give them back. The
+closest you can get is 0.05 AU from whatever you're orbiting, close enough to
+see the orbits of the tightest planetary systems.
 The scale bar at the bottom right shows a round length (in AU under a tenth of a
-light-year, light-years above) at the distance of whatever you're orbiting.
+light-year, light-years above) at the distance of whatever you're orbiting. In
+a window narrower than about 700 pixels it moves up above the search box.
 Double-click a point and the view glides over to orbit it, close enough to
-frame its system's orbit circles (see below), or from 1 ly away if it has none.
+frame its system's circles or its planets' orbits (see below), whichever is
+bigger, or from 1 ly away if it has neither.
 A crosshair marks the object in the top box, and stays on it if you pan away (but
 not if it's too faint to be drawn from where you are).
 
@@ -86,10 +91,25 @@ Click a point (if several sit under the cursor, the brightest wins) and a box
 like it appears beside the point, tied to it by a line, with the distance from
 the object in the top box; click empty sky to close it. Each box gives the
 name, then one line with "Variable" or "Binary" if the name comes from one of
-those catalogues, the type (unless it's an ordinary star), the spectral type,
-the absolute magnitude ("Mag", G or failing that V) and a rough distance (in AU
-under a tenth of a light-year), then any planets. Where several objects share a position, they're
-all listed. Planets aren't drawn, since they'd sit right on top of their hosts.
+those catalogues, the spectral type in words with its class (or, failing that,
+the type unless it's an ordinary star), the absolute magnitude ("Mag", G or
+failing that V) and a rough distance (in AU under a tenth of a light-year), then
+any planets. Where several objects share a position, they're all listed.
+
+The spectral type reads like "Red dwarf (M3)" for M3.5V or "White dwarf (DA)"
+for DA1.2: a colour from the class letter (O and B blue, A white, F
+yellow-white, G yellow, K orange, M red), a size from the luminosity class (V
+dwarf, VI or an "sd" prefix subdwarf, IV subgiant, III giant, II bright giant, I
+supergiant), then the class letter and first digit (for a white dwarf, the D and
+the letter after it). A-type dwarfs say "main-sequence star" so they don't read
+as white dwarfs; L, T and Y are brown dwarfs, C is a carbon star, and anything
+that doesn't parse shows as the catalogue wrote it. About half the stars'
+spectral types have no luminosity class. Those are guessed from brightness: a G,
+K or M star brighter than absolute magnitude 2 is called a giant, and everything
+else a dwarf. Tried on the stars whose class is given, a star it calls a giant
+is one about 91% of the time for G and 97% for K, but it misses about a third of
+the giants, calling them dwarfs. For O through F, giants aren't bright enough to
+tell apart, so they're all called dwarfs.
 
 Names are SIMBAD's, written out the way they'd be in print: `* kap01 Scl B`
 shows as κ¹ Sculptoris B, `71 Tau` as 71 Tauri. SIMBAD's catalogue prefixes come
@@ -116,6 +136,16 @@ menu's track brightness slider sets how faint they are. While you're centred on
 a system's primary, its companions are drawn at least twice as bright as their
 circles, even ones too faint to see otherwise or with no magnitude at all, so
 each one shows up on its circle.
+
+Planets aren't drawn as points, since they'd sit right on top of their hosts.
+Instead, each planet with a known semi-major axis (about 1,600 of them) gets a
+pale cyan circle around its host, with the semi-major axis as its radius, also
+facing Sol. That one *is* the orbit's size, but not its shape or tilt: the
+direction an orbit is tipped on the sky isn't in the catalogue for any of them,
+so a circle seen face-on is the honest picture. Planet circles follow the same
+rules as the grey ones: the track brightness slider, the view range, and nothing
+drawn too small to make out. Most planetary systems are under an AU across, so
+zoom in.
 
 Every object is a point of light, coloured by BP−RP and as bright as it would
 look from where the camera is, so stars brighten as you fly toward them. Points
@@ -194,8 +224,14 @@ ignoring whitespace, and Hipparcos stars through SIMBAD's Gaia ID), never by
 position. Everything else gets an identity from its Gaia ID, or failing that
 from resolving its name through SIMBAD, or failing that from its own catalogue
 name (`ucs:...`, `gcns_missing:...`). Components that a catalogue lists separately stay separate
-rows. Systems come from groupings the catalogues publish; nothing infers
-co-motion.
+rows. Systems come from groupings the catalogues publish, including the GCNS and
+El-Badry wide-binary pairs; nothing infers co-motion. Those wide pairs are
+statistical matches, though, and a few of them put stars well apart along the
+line of sight, so a wide pair is dropped when its two parallaxes differ by more
+than 5σ *and* by more than 1 pc in distance. That cuts about 330 of 37,700
+links. Without it HD 83096, for one, picks up a pair 2.4 ly away on the sky and
+1.6 pc nearer. Systems a catalogue declares outright keep all their members,
+since a disagreeing parallax there is more likely a bad one.
 
 Every GCNS member is included, and the GCNS goes out a bit past 100 pc, so about
 29,000 rows have `distance_pc` over 100. Filter on it if you want a clean

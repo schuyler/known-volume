@@ -16,6 +16,12 @@ SUN_SPT = "G2V"
 # Rough BP-RP for a mid-class dwarf of each spectral class (Pecaut & Mamajek); D is a white dwarf.
 SPT_BP_RP = {"O": -0.45, "B": -0.2, "A": 0.15, "F": 0.6, "G": 0.85, "K": 1.4, "M": 2.8,
              "L": 4.5, "T": 5.0, "Y": 5.0, "D": 0.0}
+GIANT_MAX_ABS_G = 2.0
+COLOURS = {"O": "blue", "B": "blue", "A": "white", "F": "yellow-white", "G": "yellow", "K": "orange", "M": "red"}
+LUMINOSITY = {"VI": "subdwarf", "V": "dwarf", "IV": "subgiant", "III": "giant", "II": "bright giant"}
+SPT_CLASS = re.compile(r"(esd|usd|sd|d)?([OBAFGKMLTYC])(\d?)")
+# (?!NT) keeps the "INT-G" gravity flag from reading as class I
+SPT_LUMINOSITY = re.compile(r"(Iab|Ia|Ib|III|II|IV|VI|V|I)(?!NT)")
 LETTERS = "αβγδεζηθικλμνξοπρστυφχψω"
 GREEK = dict(zip(
     "alf bet gam del eps zet eta tet iot kap lam mu nu ksi omi pi rho sig tau ups phi chi psi ome".split(), LETTERS))
@@ -68,7 +74,11 @@ def load_objects(parquet_path):
     for host, name in zip(planets.host_id, planets.name):
         if host in index_of:
             planets_by_host.setdefault(index_of[host], []).append(name)
-    return objs, planets_by_host
+    has_a = planets[planets.orb_a_au.notna() & planets.host_id.isin(index_of)]
+    orbits_by_host = {}
+    for host, a in zip(has_a.host_id, has_a.orb_a_au):
+        orbits_by_host.setdefault(index_of[host], []).append(a)
+    return objs, planets_by_host, orbits_by_host
 
 
 def galactic_xyz(ra_deg, dec_deg, dist_pc):
@@ -94,6 +104,34 @@ def spt_bp_rp(spt):
     return SPT_BP_RP[m[0]] if m else np.nan
 
 
+def readable_spt(spt, abs_g):
+    if not isinstance(spt, str):
+        return None
+    if spt.startswith("D"):
+        return f"White dwarf ({spt[:2] if spt[1:2].isupper() else 'D'})"
+    m = SPT_CLASS.search(spt)
+    if not m:
+        return spt
+    prefix, letter, digit = m.groups()
+    code = letter + digit
+    if letter in "LTY":
+        return f"Brown dwarf ({code})"
+    if letter == "C":
+        return f"Carbon star ({code})"
+    lum = SPT_LUMINOSITY.search(spt, m.end())
+    if prefix and prefix != "d":
+        noun = "subdwarf"
+    elif prefix:
+        noun = "dwarf"
+    elif lum:
+        noun = LUMINOSITY.get(lum[1], "supergiant")
+    else:
+        noun = "giant" if letter in "GKM" and abs_g < GIANT_MAX_ABS_G else "dwarf"
+    if letter == "A" and noun == "dwarf":
+        noun = "main-sequence star"
+    return f"{COLOURS[letter].capitalize()} {noun} ({code})"
+
+
 def system_distance(df):
     best = df.sort_values("parallax_error", na_position="last").groupby("system_id").distance_pc.first()
     return df.system_id.map(best)
@@ -107,7 +145,7 @@ def system_primary(df, mags):
     return {i: int(p) for i, p in enumerate(primary) if pd.notna(p) and p != i}
 
 
-def write_viewer_data(df, planets_by_host, out_dir):
+def write_viewer_data(df, planets_by_host, orbits_by_host, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     dist = system_distance(df)
     pos = galactic_xyz(df.ra, df.dec, dist)
@@ -125,8 +163,9 @@ def write_viewer_data(df, planets_by_host, out_dir):
         "types": TYPES,
         "name": [display_name(n) for n in df.name],
         "tag": [catalogue_tag(n) for n in df.name],
-        "spt": [SUN_SPT if d == 0 else s if isinstance(s, str) else None for s, d in zip(df.spt, dist)],
+        "spt": [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)],
         "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
+        "orbits": {str(i): a for i, a in orbits_by_host.items()},
         "primary": {str(i): p for i, p in system_primary(df, ag).items()},
     }
     with open(out_dir / "meta.json", "w") as f:
@@ -134,8 +173,8 @@ def write_viewer_data(df, planets_by_host, out_dir):
 
 
 def main():
-    df, planets_by_host = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
-    write_viewer_data(df, planets_by_host, ROOT / "viewer" / "data")
+    df, planets_by_host, orbits_by_host = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
+    write_viewer_data(df, planets_by_host, orbits_by_host, ROOT / "viewer" / "data")
     print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
 
 

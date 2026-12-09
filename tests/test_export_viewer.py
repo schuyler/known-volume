@@ -13,10 +13,10 @@ DB = ROOT / "db" / "known_volume_100pc.parquet"
 
 
 def row(object_id, name, type_="star", ra=10.0, dec=20.0, dist=5.0, gmag=8.0, bp_rp=1.0, spt="K2", host_id=None,
-        vmag=np.nan, system_id=None, parallax_error=0.1):
+        vmag=np.nan, system_id=None, parallax_error=0.1, orb_a_au=np.nan):
     return dict(object_id=object_id, name=name, type=type_, ra=ra, dec=dec, distance_pc=dist,
                 gmag=gmag, bp_rp=bp_rp, spt=spt, host_id=host_id, vmag=vmag,
-                system_id=system_id or object_id, parallax_error=parallax_error)
+                system_id=system_id or object_id, parallax_error=parallax_error, orb_a_au=orb_a_au)
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def frame(tmp_path):
         row("a", "Alpha", dist=4.0, spt=None),
         row("b", "Beta", "white_dwarf", ra=100.0, dec=-30.0, dist=50.0, gmag=12.0, bp_rp=-0.1),
         row("far", "Far", dist=100.5),
-        row("a1", "Alpha b", "planet", dist=4.0, host_id="a"),
+        row("a1", "Alpha b", "planet", dist=4.0, host_id="a", orb_a_au=1.5),
         row("a2", "Alpha c", "planet", dist=4.0, host_id="a"),
     ])
     path = tmp_path / "objects.parquet"
@@ -55,14 +55,16 @@ def test_galactic_xyz_axes():
 
 
 def test_roundtrip(frame, tmp_path):
-    df, planets = ev.load_objects(frame)
+    df, planets, orbits = ev.load_objects(frame)
     assert df.name.tolist() == ["Sun", "Alpha", "Beta"]
     assert planets == {1: ["Alpha b", "Alpha c"]}
+    assert orbits == {1: [1.5]}
     out = tmp_path / "out"
-    ev.write_viewer_data(df, planets, out)
+    ev.write_viewer_data(df, planets, orbits, out)
     meta, d = decode(out)
     assert meta["count"] == 3 and meta["name"] == ["Sol", "Alpha", "Beta"]
-    assert meta["spt"] == ["G2V", None, "K2"]  # Sol's comes from SUN_SPT
+    assert meta["spt"] == ["Yellow dwarf (G2)", None, "Orange dwarf (K2)"]  # Sol's comes from SUN_SPT
+    assert meta["orbits"] == {"1": [1.5]}
     assert meta["planets"] == {"1": ["Alpha b", "Alpha c"]}
     np.testing.assert_allclose(d["pos"], ev.galactic_xyz(df.ra, df.dec, df.distance_pc))
     assert d["type"].tolist() == [0, 0, 2]
@@ -70,9 +72,30 @@ def test_roundtrip(frame, tmp_path):
     np.testing.assert_allclose(d["abs_g"][1:], [8 - 5 * np.log10(4) + 5, 12 - 5 * np.log10(50) + 5], rtol=1e-6)
 
 
+@pytest.mark.parametrize("spt, abs_g, expected", [
+    ("M3.5V", 10.0, "Red dwarf (M3)"),
+    ("DA1.2", np.nan, "White dwarf (DA)"),
+    ("D+", np.nan, "White dwarf (D)"),
+    ("K0III", 5.0, "Orange giant (K0)"),
+    ("A0V", 1.0, "White main-sequence star (A0)"),
+    ("B5V", -1.0, "Blue dwarf (B5)"),
+    ("sdM1", 9.0, "Red subdwarf (M1)"),
+    ("L3", 14.0, "Brown dwarf (L3)"),
+    ("G5", 0.8, "Yellow giant (G5)"),
+    ("G5", 5.0, "Yellow dwarf (G5)"),
+    ("M", 8.2, "Red dwarf (M)"),
+    ("F5", 0.8, "Yellow-white dwarf (F5)"),
+    ("M8.2 INT-G", 12.0, "Red dwarf (M8)"),
+    ("???", 5.0, "???"),
+    (None, 5.0, None),
+])
+def test_readable_spt(spt, abs_g, expected):
+    assert ev.readable_spt(spt, abs_g) == expected
+
+
 def test_sun_record(frame, tmp_path):
-    df, planets = ev.load_objects(frame)
-    ev.write_viewer_data(df, planets, tmp_path)
+    df, planets, orbits = ev.load_objects(frame)
+    ev.write_viewer_data(df, planets, orbits, tmp_path)
     _, d = decode(tmp_path)
     assert d["abs_g"][0] == np.float32(4.67) and d["bp_rp"][0] == np.float32(0.82)
     assert d["pos"][0].tolist() == [0, 0, 0]
@@ -126,9 +149,9 @@ def test_system_primary(tmp_path):
         row("q", "Q", system_id="t", gmag=np.nan, ra=10.003),
         row("solo", "Solo"),
     ]).to_parquet(path)
-    df, planets = ev.load_objects(path)
+    df, planets, orbits = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
-    ev.write_viewer_data(df, planets, tmp_path)
+    ev.write_viewer_data(df, planets, orbits, tmp_path)
     meta, _ = decode(tmp_path)
     assert meta["primary"] == {"0": 2, "1": 2}
 
@@ -141,8 +164,8 @@ def test_photometry_fallbacks(tmp_path):
         row("w", "Dwarf", "white_dwarf", bp_rp=np.nan, spt="DA2"),
         row("n", "Nothing", gmag=np.nan, bp_rp=np.nan, spt=None),
     ]).to_parquet(path)
-    df, planets = ev.load_objects(path)
-    ev.write_viewer_data(df, planets, tmp_path)
+    df, planets, orbits = ev.load_objects(path)
+    ev.write_viewer_data(df, planets, orbits, tmp_path)
     _, d = decode(tmp_path)
     np.testing.assert_allclose(d["abs_g"][0], 1.5, rtol=1e-6)
     np.testing.assert_allclose(d["bp_rp"][:3], [0.0, 0.15, 0.0], rtol=1e-6)
@@ -156,5 +179,5 @@ DUCKDB = ROOT / "db" / "known_volume_100pc.duckdb"
 def test_r1_count_matches_duckdb():
     with duckdb.connect(str(DUCKDB), read_only=True) as con:
         n = con.execute("select count(*) from objects where type != 'planet' and distance_pc <= 100").fetchone()[0]
-    df, _ = ev.load_objects(DB)
+    df, _, _ = ev.load_objects(DB)
     assert len(df) == n

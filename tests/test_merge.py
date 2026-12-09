@@ -171,6 +171,37 @@ def test_group_systems_joins_listed_components_and_planets():
     assert g.system_id.to_dict() == {"a": "a", "b": "a", "p": "a", "c": "c"}
 
 
+def _pairs(plx_b, err=0.1):
+    """a (plx 10) and b (plx_b) linked by a GCNS pair and, separately, by an El-Badry pair."""
+    objects = pd.DataFrame({"object_id": ["a", "b"], "gaia_dr3_id": [1, 2], "hip": [pd.NA] * 2,
+                            "simbad_main_id": [None] * 2, "parallax": [10.0, plx_b], "parallax_error": [err] * 2})
+    objects = pd.concat([objects, pd.DataFrame([merge.sun_row()])], ignore_index=True)  # as build_volume does
+    gcns = pd.DataFrame({"SourceID1": [1], "SourceID2": [2], "bound": [1], "Hyades": [0], "Coma": [0]})
+    none = pd.DataFrame({"SourceID1": [], "SourceID2": [], "bound": [], "Hyades": [], "Coma": []})
+    eb = pd.DataFrame({"Source1": [1], "Source2": [2], "R": [0.01]})
+    no_eb = pd.DataFrame({"Source1": [], "Source2": [], "R": []})
+    contribs = pd.DataFrame({"object_id": [], "sys_key": []})
+    links = pd.DataFrame({"object_id": [], "host_id": []})
+    children = pd.DataFrame({"a": [], "b": []})
+    return (merge.system_pairs(contribs, objects, gcns, no_eb, links, children),
+            merge.system_pairs(contribs, objects, none, eb, links, children))
+
+
+def test_system_pairs_drops_wide_pairs_in_both_tables():
+    for p in _pairs(5.0):  # 10 vs 5 mas: 100 pc apart, ~35 sigma
+        assert len(p) == 0
+
+
+def test_system_pairs_keeps_pair_over_sigma_but_under_1_pc():
+    for p in _pairs(9.99, err=0.001):  # ~7 sigma, 0.1 pc apart
+        assert len(p) == 1
+
+
+def test_system_pairs_keeps_pair_over_1_pc_but_under_sigma():
+    for p in _pairs(9.0, err=1.0):  # 0.7 sigma, ~11 pc apart
+        assert len(p) == 1
+
+
 # R16
 def test_fill_orbits_leaves_no_null_element():
     o = pd.DataFrame({"_pl_name": ["P1", "P2", "P3", None], "_st_mass": [1.0, 1.0, 1.0, np.nan],
