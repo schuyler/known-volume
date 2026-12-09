@@ -40,6 +40,15 @@
   afar; only the click label says so until you're close enough to see their
   orbit circles.
 
+- **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
+  close to a large orbit, at the 0.05 AU minimum, the corners show.
+- **Frame a companion's planets.** Double-clicking a primary frames its
+  system's circles and its own planets, but not the planets of a companion,
+  which can reach past the companion's circle.
+- **Brown dwarf label.** The label shows the readable spectral type in place
+  of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
+  "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
+
 - **Type filters.** A checkbox per type, so the white dwarfs and brown dwarfs
   can be seen without 286,000 stars in the way.
 - **System links.** Draw members of a `system_id` as connected groups, so
