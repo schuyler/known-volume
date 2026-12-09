@@ -48,7 +48,8 @@ Vir Virginis|Vol Volantis|Vul Vulpeculae""".split("|"))
 CONSTELLATION = re.compile(r" (" + "|".join(GENITIVE) + r")((?: [A-Z][a-z]?| AB)?(?: [b-z])?)$")
 FAMILY = {**dict.fromkeys(["WISEA", "WISEPC", "WISEPA", "WISEP", "WISEU"], "WISE"),
           **dict.fromkeys(["2MASSW", "2MASSI"], "2MASS"), "DENIS-P": "DENIS", "SDSSp": "SDSS",
-          **dict.fromkeys(["CWISEP", "CWISER"], "CWISE")}
+          **dict.fromkeys(["CWISEP", "CWISER"], "CWISE"),
+          "WISENF": "WISE", "2MASP": "2MASS"}
 SEXAGESIMAL = re.compile(r"^(.+?) ?J(\d{4})\d*(\.\d+)?([+-])(\d{4})\d*(\.\d+)?(.*)$")
 PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
 GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
@@ -74,19 +75,26 @@ def short_designation(name):
     return None
 
 
-def alternate_names(df, members):
-    """Row of df -> sorted alternate names and short forms, in display form; rows with none are left out."""
+def alternate_names(df, planets, members):
+    """Row of df -> sorted alternate names and short forms, in display form, including its planets'; rows with none are left out."""
     src_names = members.groupby("object_id").src_name.agg(list)
     shown = lambda n: " ".join(display_name(re.sub(r"^NAME ", "", n)).split())
-    alt = {}
-    for i, (oid, name, main, gj, hip) in enumerate(zip(df.object_id, df.name, df.simbad_main_id, df.gj, df.hip)):
+
+    def names_of(oid, name, main, gj, hip):
         candidates = [*src_names.get(oid, []), main, gj, f"HIP {hip}" if pd.notna(hip) else None]
-        names = {shown(n) for n in candidates if isinstance(n, str) and not GAIA_ID.match(n)}
         own = shown(name)
-        names = {x for n in names | {own} for x in (n, short_designation(n)) if x and x != own}
-        if names:
-            alt[i] = sorted(names)
-    return alt
+        names = {shown(n) for n in candidates if isinstance(n, str) and not GAIA_ID.match(n)} | {own}
+        return {x for n in names for x in (n, short_designation(n)) if x and x.casefold() != own.casefold()}
+
+    cols = ["object_id", "name", "simbad_main_id", "gj", "hip"]
+    alt = {i: names_of(*r) for i, r in enumerate(df[cols].itertuples(index=False))}
+    index_of = {oid: i for i, oid in enumerate(df.object_id)}
+    for host, *r in planets[["host_id", *cols]].itertuples(index=False):
+        if host in index_of:
+            alt[index_of[host]] |= names_of(*r)
+    host_names = [shown(n).casefold() for n in df.name]
+    kept = {i: sorted(x for x in names if x.casefold() != host_names[i]) for i, names in alt.items()}
+    return {i: names for i, names in kept.items() if names}
 
 
 def catalogue_tag(name):
@@ -107,7 +115,7 @@ def load_objects(parquet_path):
     orbits_by_host = {}
     for host, a in zip(has_a.host_id, has_a.orb_a_au):
         orbits_by_host.setdefault(index_of[host], []).append(a)
-    return objs, planets_by_host, orbits_by_host
+    return objs, planets_by_host, orbits_by_host, planets
 
 
 def galactic_xyz(ra_deg, dec_deg, dist_pc):
@@ -203,9 +211,9 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
 
 
 def main():
-    df, planets_by_host, orbits_by_host = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
+    df, planets_by_host, orbits_by_host, planets = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
     members = pd.read_parquet(ROOT / "db" / "known_volume_100pc_members.parquet")
-    write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, members), ROOT / "viewer" / "data")
+    write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, planets, members), ROOT / "viewer" / "data")
     print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
 
 

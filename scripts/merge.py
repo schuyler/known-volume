@@ -115,13 +115,13 @@ def census_objects(contribs, resolved):
         if join is None and pd.notna(h):
             join = rh.get(int(h))
         if join is None:
+            join = rnames.get(_norm(c.at[i, "src_name"]))
+        if join is None:
             plx = c.at[i, "parallax"]
-            if pd.notna(plx) and plx >= 100:
-                join = rnames.get(_norm(c.at[i, "src_name"]))
-                if join is None and _within(c.at[i, "ra"], c.at[i, "dec"], rpos.ra, rpos.dec, ZONE_RADIUS):
-                    c.at[i, "drop_reason"] = "census_zone"
-                    continue
-            join = join or "kirk:" + c.at[i, "src_row"]
+            if pd.notna(plx) and plx >= 100 and _within(c.at[i, "ra"], c.at[i, "dec"], rpos.ra, rpos.dec, ZONE_RADIUS):
+                c.at[i, "drop_reason"] = "census_zone"
+                continue
+            join = "kirk:" + c.at[i, "src_row"]
         c.at[i, "object_id"] = join
         if pd.notna(g) and int(g) not in gaia_owner:
             gaia_owner[int(g)] = join

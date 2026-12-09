@@ -297,6 +297,14 @@ def test_kirk_zone_row_name_join_position_drop_or_keep():
     assert far.object_id.tolist() == ["reyle:1", "kirk:7"]
 
 
+def test_kirk_below_100_mas_joins_reyle_by_name_but_zone_drop_stays_for_nonmatching():
+    k = lambda name, row, ra: ("kirk", dict(src_row=row, src_name=name, parallax=90.0, ra=ra, dec=0.0))
+    joined = _census_input([_reyle("2MASS J1 +2"), k("2MASSJ1+2", "7", 20.0)])
+    assert joined.object_id.tolist() == ["reyle:1", "reyle:1"] and joined.drop_reason.isna().all()
+    near = _census_input([_reyle(), k("K", "7", 10.0 + 60 / 3600)])
+    assert near.object_id.tolist() == ["reyle:1", "kirk:7"] and near.drop_reason.isna().all()
+
+
 # Z2
 def test_non_census_zone_row_dropped_only_near_another_row_or_hip2007():
     def ucs(ra, **kw):

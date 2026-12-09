@@ -85,7 +85,8 @@ J: "WISE 0855-0714" and "WISE J0855-0714" both find WISE J085510.83-071442.5.
 In the short form, a survey's prefix variants count as the survey (WISEA and
 WISEPC as WISE, 2MASSW as 2MASS, and so on), and Pan-STARRS's decimal names
 shorten to one decimal of right ascension and whole degrees of declination, as
-in "PSO J243.9+67". Planet names work too and take you to the host star. Exact
+in "PSO J243.9+67". Planet names, other catalogue names included, work too and
+take you to the host star. Exact
 matches come first, then names that start with what you typed, then the rest,
 brightest-from-Earth first within each, and each object appears once. Arrow
 keys and Enter pick from the list, or click; either way the view glides over as
@@ -232,7 +233,7 @@ a star, which is the case for most of the GCNS.
 The GCNS is the backbone. Inside 10 pc the Reylé census rows *are* the
 objects, and inside 20 pc the Kirkpatrick census rows are. Other catalogues
 attach to those by Gaia ID or HIP number (UltracoolSheet rows and Kirkpatrick
-leaves inside 10 pc also by name, ignoring whitespace, and Hipparcos stars
+leaves also by name, ignoring whitespace, and Hipparcos stars
 through SIMBAD's Gaia ID), never by position. Position decides only what
 happens to an UltracoolSheet, GCNS-missing or Hipparcos row inside 20 pc, or
 a Kirkpatrick leaf inside 10 pc, that attaches to nothing. An UltracoolSheet,

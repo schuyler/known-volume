@@ -57,7 +57,7 @@ def test_galactic_xyz_axes():
 
 
 def test_roundtrip(frame, tmp_path):
-    df, planets, orbits = ev.load_objects(frame)
+    df, planets, orbits, _ = ev.load_objects(frame)
     assert df.name.tolist() == ["Sun", "Alpha", "Beta"]
     assert planets == {1: ["Alpha b", "Alpha c"]}
     assert orbits == {1: [1.5]}
@@ -97,7 +97,7 @@ def test_readable_spt(spt, abs_g, expected):
 
 
 def test_sun_record(frame, tmp_path):
-    df, planets, orbits = ev.load_objects(frame)
+    df, planets, orbits, _ = ev.load_objects(frame)
     ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     _, d = decode(tmp_path)
     assert d["abs_g"][0] == np.float32(4.67) and d["bp_rp"][0] == np.float32(0.82)
@@ -144,6 +144,8 @@ def test_display_name():
     ("WISE J085510.83-071442.5 B", "WISE J0855-0714 B"),
     ("[SLS2012] PYC J00025+3422N", "[SLS2012] PYC J0002+3422N"),
     ("LSPM J0000+7924", "LSPM J0000+7924"),
+    ("2MASP J0345432+254023", "2MASS J0345+2540"),
+    ("WISENF J193656.08+040801.2", "WISE J1936+0408"),
     ("ATO J123.4567+12.3456", None),
 ])
 def test_short_designation(name, expected):
@@ -158,6 +160,11 @@ def test_alternate_names():
         row("g", "Gaia DR3 1", simbad_main_id="Gaia DR3 1"),
         row("none", "Lonely"),
     ])
+    planets = pd.DataFrame([
+        row("p", "LP  261-75 B", "planet", host_id="b", simbad_main_id="LP 261-75 b"),
+        row("q", "WISEA J010203.04+112233.4 b", "planet", host_id="b"),
+        row("r", "Far b", "planet", host_id="elsewhere", simbad_main_id="Nowhere"),
+    ])
     members = pd.DataFrame([
         ("x", 0, "WISEA J085510.74-071442.5", "a", None),
         ("y", 1, "Gaia DR3 5", "a", None),
@@ -166,10 +173,14 @@ def test_alternate_names():
         ("x", 6, "2MASS J01234567+1234567", "b", None),
         ("z", 4, "Sun", "sun", None),
         ("z", 5, "Orphan", "elsewhere", None),
+        ("x", 7, "HD 44627B", "p", None),
+        ("x", 8, "Gaia DR3 7", "p", None),
+        ("x", 9, "lp 261-75  b", "p", None),
     ], columns=["src", "src_row", "src_name", "object_id", "drop_reason"])
-    assert ev.alternate_names(df, members) == {
+    assert ev.alternate_names(df, planets, members) == {
         1: ["Fancy Star", "GJ 570 D", "HIP 2", "WISE J0855-0714", "WISEA J085510.74-071442.5"],
-        2: ["2MASS J0123+1234", "2MASS J01234567+1234567", "Dropped dup", "κ¹ Sculptoris"],
+        2: ["2MASS J0123+1234", "2MASS J01234567+1234567", "Dropped dup", "HD 44627B", "WISE J0102+1122 b",
+            "κ¹ Sculptoris"],
     }
 
 
@@ -199,7 +210,7 @@ def test_system_primary(tmp_path):
         row("q", "Q", system_id="t", gmag=np.nan, ra=10.003),
         row("solo", "Solo"),
     ]).to_parquet(path)
-    df, planets, orbits = ev.load_objects(path)
+    df, planets, orbits, _ = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
     ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     meta, _ = decode(tmp_path)
@@ -214,7 +225,7 @@ def test_photometry_fallbacks(tmp_path):
         row("w", "Dwarf", "white_dwarf", bp_rp=np.nan, spt="DA2"),
         row("n", "Nothing", gmag=np.nan, bp_rp=np.nan, spt=None),
     ]).to_parquet(path)
-    df, planets, orbits = ev.load_objects(path)
+    df, planets, orbits, _ = ev.load_objects(path)
     ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
     _, d = decode(tmp_path)
     np.testing.assert_allclose(d["abs_g"][0], 1.5, rtol=1e-6)
@@ -229,5 +240,5 @@ DUCKDB = ROOT / "db" / "known_volume_100pc.duckdb"
 def test_r1_count_matches_duckdb():
     with duckdb.connect(str(DUCKDB), read_only=True) as con:
         n = con.execute("select count(*) from objects where type != 'planet' and distance_pc <= 100").fetchone()[0]
-    df, _, _ = ev.load_objects(DB)
+    df, *_ = ev.load_objects(DB)
     assert len(df) == n
