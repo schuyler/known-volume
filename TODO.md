@@ -15,23 +15,11 @@
 - **Duplicate ultracool objects.** UltracoolSheet rows at 20–100 pc that are a
   Kirkpatrick object under another name stay separate rows, e.g. PSO
   J243.9421+67.2075 and CWISE J161546.07+671227.4.
-- **Gaia IDs for 13 census objects.** Twelve brown dwarfs and an M7 star in the
+- **Gaia IDs for 14 census objects.** Thirteen brown dwarfs and an M7 star in the
   census have no Gaia ID of their own and don't adopt the one on the
   UltracoolSheet row that names them (e.g. WISEPC J004928.48+044100.1), so
   they miss their Gaia astrometry. A census object with no Gaia ID should take
   a name-joined row's.
-- **Lost census brown dwarfs.** GJ 570 D (T8, 5.9 pc) and CFBDS J213926+022023
-  (L8.5+T3.5, 9.9 pc) aren't in the database. Inside 10 pc a Kirkpatrick
-  object that shares no ID with a Reylé row is dropped; 129 of the 131 dropped
-  that way are in the database under their Reylé names, but these two aren't
-  anywhere (only GJ 570 C made it). Match by SIMBAD identity before dropping,
-  and find out why no Reylé row carries GJ 570 D.
-- **Low-precision ultracool objects dropped.** Six objects whose only parallax
-  inside 20 pc comes from the UltracoolSheet or the GCNS missing table, with
-  7–18 mas errors, aren't in the Kirkpatrick census and get dropped outright
-  instead of placed at their own distance: 2MASS J23312378-4718274 (T5),
-  2MASS J00345684-0706013 (L4), 2MASS J06395596-7418446 (L5), CWISEP
-  J102201.27+145520.2, CWISEP J203821.53-064930.9 and LP 467-16.
 - **SIMBAD-rounded proper motions.** SIMBAD quotes Gaia proper motions with
   rounded errors, which come out smaller, so about 172k rows credit `pm_src`
   to `simbad` for what are Gaia values. Either count equal-after-rounding as a

@@ -267,16 +267,66 @@ def test_pair_entry_hip_goes_to_lower_g_child():
 # D2
 def test_census_zone_and_gcns_never_dropped():
     c = pd.concat([
-        C("reyle", [dict(src_row="1", src_name="R", own_gaia_id=1, parallax=200.0)]),
-        C("ucs", [dict(src_row="1", src_name="U", own_gaia_id=2, parallax=60.0)]),
-        C("hip2007", [dict(src_row="3", src_name="HIP 3", hip=3, parallax=70.0)]),
-        C("gcns_missing", [dict(src_row="4", src_name="M", lookup_name="M", parallax=80.0)]),
+        C("reyle", [dict(src_row="1", src_name="R", own_gaia_id=1, parallax=200.0, ra=10.0, dec=0.0)]),
+        C("ucs", [dict(src_row="1", src_name="U", own_gaia_id=2, parallax=60.0, ra=10.0, dec=0.0)]),
+        C("hip2007", [dict(src_row="3", src_name="HIP 3", hip=3, parallax=70.0, ra=10.0, dec=0.0)]),
+        C("gcns_missing", [dict(src_row="4", src_name="M", lookup_name="M", parallax=80.0, ra=10.0, dec=0.0)]),
         C("gcns", [dict(src_row="5", src_name="G", own_gaia_id=5, parallax=90.0)]),
         C("gcns", [dict(src_row="1", src_name="G1", own_gaia_id=1, parallax=200.0)]),
     ], ignore_index=True)
     r = merge.census_objects(c, NONE)
     assert r.drop_reason.tolist() == [None, "census_zone", "census_zone", "census_zone", None, None]
     assert r.object_id.tolist()[-1] == "reyle:1"
+
+
+def _kirk(name, row, ra):
+    return ("kirk", dict(src_row=row, src_name=name, parallax=150.0, ra=ra, dec=0.0))
+
+
+def _reyle(name="R", ra=10.0):
+    return ("reyle", dict(src_row="1", src_name=name, parallax=200.0, ra=ra, dec=0.0))
+
+
+# Z1
+def test_kirk_zone_row_name_join_position_drop_or_keep():
+    joined = _census_input([_reyle("2MASS J1 +2"), _kirk("2MASSJ1+2", "7", 20.0)])
+    assert joined.object_id.tolist() == ["reyle:1", "reyle:1"] and joined.drop_reason.isna().all()
+    near = _census_input([_reyle(), _kirk("K", "7", 10.0 + 60 / 3600)])
+    assert near.drop_reason.tolist() == [None, "census_zone"]
+    far = _census_input([_reyle(), _kirk("K", "7", 10.0 + 240 / 3600)])
+    assert far.object_id.tolist() == ["reyle:1", "kirk:7"]
+
+
+# Z2
+def test_non_census_zone_row_dropped_only_near_another_row_or_hip2007():
+    def ucs(ra, **kw):
+        return ("ucs", dict(src_row="9", src_name="U", parallax=60.0, ra=ra, dec=0.0, **kw))
+
+    near = _census_input([_reyle(), ucs(10.0 + 60 / 3600)])
+    assert near.drop_reason.tolist() == [None, "census_zone"]
+    far = _census_input([_reyle(), ucs(10.0 + 240 / 3600)])
+    assert far.drop_reason.isna().all() and pd.isna(far.object_id[1])
+    other = _census_input([("ucs", dict(src_row="8", src_name="V", parallax=30.0, ra=10.0, dec=0.0)),
+                           ucs(10.0 + 60 / 3600)])
+    assert other.drop_reason.tolist() == [None, "census_zone"]
+    hip = _census_input([_reyle(), ("hip2007", dict(src_row="3", src_name="HIP 3", hip=3, parallax=60.0,
+                                                    ra=20.0, dec=0.0))])
+    assert hip.drop_reason[1] == "census_zone"
+    miss = _census_input([_reyle(), ("gcns_missing", dict(src_row="4", src_name="M", lookup_name="M",
+                                                          parallax=60.0, ra=20.0, dec=0.0,
+                                                          parallax_ref=merge.HIP2007_REF))])
+    assert miss.drop_reason[1] == "census_zone"
+
+
+# Z3
+def test_non_census_rows_see_newly_kept_kirk_row():
+    kept = _kirk("K", "7", 20.0)
+    r = _census_input([_reyle(), kept,
+                       ("ucs", dict(src_row="9", src_name="U", parallax=60.0, ra=20.0 + 60 / 3600, dec=0.0)),
+                       ("ucs", dict(src_row="8", src_name="K", parallax=60.0, ra=30.0, dec=0.0))])
+    assert r.object_id.tolist()[:2] == ["reyle:1", "kirk:7"]
+    assert r.drop_reason[2] == "census_zone"
+    assert r.object_id[3] == "kirk:7" and pd.isna(r.drop_reason[3])
 
 
 # D3

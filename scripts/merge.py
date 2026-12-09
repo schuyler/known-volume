@@ -21,6 +21,8 @@ RANK = {s: i for i, s in enumerate(PRECEDENCE)}
 SPT_RANK = {"reyle": 0, "kirk": 1, "ucs": 2, "simbad": 3}
 VMAG_RANK = {"reyle": 0, "simbad": 1}
 CENSUS = ("reyle:", "kirk:")
+ZONE_RADIUS = 120.0  # arcsec: measured duplicates lie within 62" of the row they repeat, real omissions 236"+ from any row
+HIP2007_REF = "2007A&A...474..653V"
 
 SRC_COLS = {
     "name": "name_src", "type": "type_src", "ra": "radec_src", "dec": "radec_src",
@@ -62,6 +64,13 @@ def _norm(s):
     return re.sub(r"\s+", "", s) if isinstance(s, str) else None
 
 
+def _within(ra, dec, ras, decs, radius):
+    """True when (ra, dec) lies within `radius` arcsec (great-circle) of any point in the arrays."""
+    ra, dec, ras, decs = map(np.radians, (ra, dec, np.asarray(ras), np.asarray(decs)))
+    h = np.sin((decs - dec) / 2) ** 2 + np.cos(dec) * np.cos(decs) * np.sin((ras - ra) / 2) ** 2
+    return bool((2 * np.degrees(np.arcsin(np.sqrt(h))) * 3600 <= radius).any())
+
+
 def _first_owner(pairs):
     """pairs: iterable of (ident, object_id) in priority order -> dict, first holder wins."""
     out = {}
@@ -95,6 +104,10 @@ def census_objects(contribs, resolved):
     rg = _first_owner(zip(c.loc[ry, "own_gaia_id"], c.loc[ry, "object_id"]))
     rh = _first_owner(zip(c.loc[ry, "hip"], c.loc[ry, "object_id"]))
     gaia_owner, hip_owner = dict(rg), dict(rh)
+    rnames = {}
+    for i in ry:
+        rnames.setdefault(_norm(c.at[i, "src_name"]), c.at[i, "object_id"])
+    rpos = c.loc[ry, ["ra", "dec"]]
 
     for i in c.index[c.src == "kirk"]:
         g, h = c.at[i, "own_gaia_id"], c.at[i, "hip"]
@@ -104,9 +117,11 @@ def census_objects(contribs, resolved):
         if join is None:
             plx = c.at[i, "parallax"]
             if pd.notna(plx) and plx >= 100:
-                c.at[i, "drop_reason"] = "census_zone"
-                continue
-            join = "kirk:" + c.at[i, "src_row"]
+                join = rnames.get(_norm(c.at[i, "src_name"]))
+                if join is None and _within(c.at[i, "ra"], c.at[i, "dec"], rpos.ra, rpos.dec, ZONE_RADIUS):
+                    c.at[i, "drop_reason"] = "census_zone"
+                    continue
+            join = join or "kirk:" + c.at[i, "src_row"]
         c.at[i, "object_id"] = join
         if pd.notna(g) and int(g) not in gaia_owner:
             gaia_owner[int(g)] = join
@@ -132,10 +147,11 @@ def census_objects(contribs, resolved):
             has_gaia.add(oid)
 
     names = {}
-    for i in c.index[c.src.isin(["reyle", "kirk"]) & c.object_id.notna()]:
+    for i in census.index:
         names.setdefault(_norm(c.at[i, "src_name"]), c.at[i, "object_id"])
 
     gcns_ids = set(c.loc[c.src == "gcns", "own_gaia_id"].dropna().astype(int))
+    cands = []
     for i in c.index[~c.src.isin(["reyle", "kirk"]) & c.object_id.isna() & c.drop_reason.isna()]:
         g, h = c.at[i, "own_gaia_id"], c.at[i, "hip"]
         join = gaia_owner.get(int(g)) if pd.notna(g) else None
@@ -155,6 +171,11 @@ def census_objects(contribs, resolved):
             continue
         plx = c.at[i, "parallax"]
         if c.at[i, "src"] != "gcns" and pd.notna(plx) and plx >= 50:
+            cands.append(i)
+    others = c.drop(index=cands)
+    for i in cands:
+        if (c.at[i, "src"] == "hip2007" or c.at[i, "parallax_ref"] == HIP2007_REF
+                or _within(c.at[i, "ra"], c.at[i, "dec"], others.ra, others.dec, ZONE_RADIUS)):
             c.at[i, "drop_reason"] = "census_zone"
     return c
 
@@ -776,7 +797,7 @@ def exceptions(contribs, planet_notes, links, kept):
     take((c.src == "gcns") & (c.parallax >= 50) & ~c.object_id.fillna("").str.startswith(CENSUS),
          "gcns_census_unmatched", "GCNS plx >= 50 joined no census object")
     take((c.src == "kirk") & (c.drop_reason == "census_zone"), "kirk_zone_unmatched",
-         "Kirk leaf plx >= 100 dropped without a Reyle ID match")
+         "Kirk leaf plx >= 100 within 120\" of a Reyle row")
     take((c.src == "reyle") & (c.parallax < 100), "reyle_outside_10pc", "Reyle plx < 100")
     # rows added after assign_keys (gaia_dr3) carry NaN here, which must not count
     take(c.collision.eq(True), "same_source_collision", "guard (c) fired")

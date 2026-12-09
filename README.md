@@ -219,12 +219,23 @@ a star, which is the case for most of the GCNS.
 
 The GCNS is the backbone. Inside 10 pc the Reylé census rows *are* the
 objects, and inside 20 pc the Kirkpatrick census rows are. Other catalogues
-attach to those by Gaia ID or HIP number (UltracoolSheet rows also by name,
-ignoring whitespace, and Hipparcos stars through SIMBAD's Gaia ID), never by
-position. Everything else gets an identity from its Gaia ID, or failing that
-from resolving its name through SIMBAD, or failing that from its own catalogue
-name (`ucs:...`, `gcns_missing:...`). Components that a catalogue lists separately stay separate
-rows. Systems come from groupings the catalogues publish, including the GCNS and
+attach to those by Gaia ID or HIP number (UltracoolSheet rows and Kirkpatrick
+leaves inside 10 pc also by name, ignoring whitespace, and Hipparcos stars
+through SIMBAD's Gaia ID), never by position. Position decides only what
+happens to an UltracoolSheet, GCNS-missing or Hipparcos row inside 20 pc, or
+a Kirkpatrick leaf inside 10 pc, that attaches to nothing. An UltracoolSheet,
+GCNS-missing or Hipparcos row whose only parallax is from Hipparcos is
+dropped, because most of those turn out to be bad solutions. Otherwise the
+row is dropped as a duplicate if any other row
+lies within 2′ of it (for a Kirkpatrick leaf, any Reylé row), and kept if
+not. On the current catalogues 2′ sits in a wide empty band: every row
+dropped this way is within about 75″ of a row it was tested against, and
+every row kept is at least 236″ from all of them. A non-census row left
+unattached gets an identity from its Gaia ID, or failing that from resolving
+its name through
+SIMBAD, or failing that from its own catalogue name (`ucs:...`,
+`gcns_missing:...`). Components that a catalogue lists separately stay
+separate rows. Systems come from groupings the catalogues publish, including the GCNS and
 El-Badry wide-binary pairs; nothing infers co-motion. Those wide pairs are
 statistical matches, though, and a few of them put stars well apart along the
 line of sight, so a wide pair is dropped when its two parallaxes differ by more
@@ -248,15 +259,23 @@ sphere.
   server feels that day. SIMBAD at CfA throws the occasional 503; the build
   retries.
 - **The exceptions file is meant to be read.** It lists Kirkpatrick leaves
-  inside 10 pc that share no Gaia ID or HIP with a Reylé row (most are Reylé
-  objects under other identifiers), GCNS stars inside 20 pc that match no
+  inside 10 pc dropped for lying within 2′ of a Reylé row (nearly all are
+  Reylé objects under other identifiers), GCNS stars inside 20 pc that match no
   census row, NASA planets whose host wasn't found, and so on. About 4,850 of
   the ~5,300 rows are `host_not_found` planets, nearly all because the host
   lies beyond 100 pc, but a handful are nearby (nu Oct A b at 21 pc, for
   one); their distances (`sy_dist`) are in the NASA archive.
 - **Known gaps:**
   - Positions mix epochs.
-  - Objects inside 20 pc missing from both censuses and from GCNS are left out.
+  - Inside 20 pc, an object missing from both censuses and from GCNS is left
+    out if it lies within 2′ of any other row or its only parallax is from
+    Hipparcos. Everything else is kept, including one doubtful star, RGO
+    7809, on a 1986 parallax.
+  - A row dropped as a duplicate takes its measurements with it, even when
+    its parallax is the most precise one going (GJ 229 B, for one).
+  - A Kirkpatrick component inside 10 pc that Reylé lists only under its
+    sibling's or its system's row is dropped as a duplicate, which loses
+    2MASSW J0036159+182110 B, L 403-31 B and one of 2MASS J0939-2448 AB.
   - Some ultracool objects and planets appear twice under different names.
   - SIMBAD quotes Gaia's proper motions and RVs with rounded errors, which
     often come out smaller than the errors taken from Gaia directly. So about
@@ -264,12 +283,9 @@ sphere.
     values (check `pm_ref`). About 30% credit `rv_src` to `simbad`; about 70% of
     those are Gaia RVs and the rest are other surveys' measurements, which
     `rv_ref` names.
-  - Inside 20 pc, an UltracoolSheet, Hipparcos or GCNS-missing row that
-    matches no census object is dropped, even when its parallax is the most
-    precise one going.
   - SIMBAD white dwarf and brown dwarf *candidates* without a spectral type
     are typed `star` (about 190), and L0–L2 count as brown dwarfs.
-  - 13 census objects with no Gaia ID of their own (12 brown dwarfs and an
+  - 14 census objects with no Gaia ID of their own (13 brown dwarfs and an
     M7 star) don't pick one up from the UltracoolSheet row that names them.
 
 `scripts/gaia_radius.py` and `scripts/compare_10pc.py` are standalone scripts: a raw Gaia DR3
