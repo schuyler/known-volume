@@ -159,6 +159,17 @@
     viewer to them, checking against the viewer as it stands, before going
     bigger.
 
+- **Code and data versions must match.** The page deploys on push and the
+  data by `scripts/deploy_data.sh`, and GitHub Pages caches every file for 10
+  minutes. So a visitor can get new code with old data, or a new manifest
+  with old band files: just after a deploy, or whenever code is pushed
+  before the data it reads. The viewer would then draw the wrong objects or
+  fail to load. The export should write a format version into the manifest,
+  and the viewer should check it on load and say the data is out of date
+  rather than draw nonsense. Cache-busting file names (a hash in each path)
+  would also fix the stale-band-file case, at the cost of a new path per
+  export.
+
 - **Dust clouds.** Inside 100 pc there's almost no dust, but a 250–300 pc
   region reaches the wall of the Local Bubble and the clouds on it: Taurus,
   Ophiuchus and the Pipe Nebula, Corona Australis, Lupus, Chamaeleon and
