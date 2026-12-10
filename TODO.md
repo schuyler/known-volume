@@ -196,9 +196,6 @@
   of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
   "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
 
-- **Remove type mode.** The colour-by-type encoding draws every point
-  regardless of magnitude, which magnitude bands can't serve. Drop it
-  and its radio buttons; stellar rendering becomes the only mode.
 - **Type filters.** Highlight brown dwarfs, white dwarfs or planetary systems
   so they stand out from the 286,000 stars around them. Planetary systems
   overlap with the planet host markers above. A highlighted object is drawn
@@ -207,17 +204,6 @@
   is highlighted.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
-
-- **Smaller meta.json.** It's 14.5 MB raw but 3.2 MB gzipped, and most of
-  what gzip leaves is real information: Gaia IDs, which make up half the
-  names (1.6 MB gzipped as "Gaia DR3 " text, 1.2 MB as uint64s that won't
-  compress), and the other names and alternate names (1.3 MB). Binary columns
-  per object (Gaia IDs as uint64 with the label built in the viewer, `spt` as
-  a uint16 code into a table of its 276 values, `primary` as int32) save only
-  about 0.5 MB on the wire, but they spare the browser parsing 14.5 MB of
-  JSON into 300k strings, and they fit the records of the magnitude bands.
-  The bigger cut is fetching Gaia IDs only when needed, for a click label or
-  a search for one, which brings the eager load to about 1.4 MB.
 
 - **Pixel ratio.** Point sizes are fixed to the screen's pixel ratio at page
   load, so moving the window to a display with a different ratio sizes them

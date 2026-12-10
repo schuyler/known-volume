@@ -6,15 +6,13 @@
 <title>Known volume, 100 pc</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
-  canvas, #menu, #controls, .box { user-select: none; -webkit-user-select: none; }
+  canvas, #menu, .box { user-select: none; -webkit-user-select: none; }
   canvas { display: block; }
-  .panel { position: absolute; background: rgba(0, 0, 0, 0.7); padding: 8px 10px; border-radius: 4px; }
   #menu-button { position: absolute; top: 10px; left: 10px; width: 36px; height: 36px; padding: 0; font-size: 18px; color: inherit; cursor: pointer; }
   #menu { position: absolute; top: 54px; left: 10px; display: none; padding: 10px 14px; }
   #menu label { display: block; margin-bottom: 6px; }
   #menu input[type=range] { width: 140px; vertical-align: middle; }
   #menu span { display: inline-block; width: 3em; text-align: right; }
-  #controls { bottom: 10px; left: 10px; display: none; }
   :root { --stroke: #5a7ccc; --radius: 14px; }
   .box, #menu, #menu-button, #search-box, #range-box, #results { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
   #bottom { position: absolute; z-index: 1; bottom: 10px; left: 50%; transform: translateX(-50%); width: 346px; display: flex; flex-direction: column; gap: 6px; }
@@ -64,10 +62,6 @@
   <label>limiting magnitude<br><input type="range" data-key="M_LIM" min="6" max="20" step="0.5"><span></span></label>
   <label>track brightness<br><input type="range" data-key="TRACK" min="0.05" max="1" step="0.05"><span></span></label>
   <button id="reset">Reset</button>
-</div>
-<div id="controls" class="panel">
-  <label><input type="radio" name="enc" value="type"> type</label>
-  <label><input type="radio" name="enc" value="stellar" checked> stellar</label>
 </div>
 <svg id="crosshair"><line x1="-20" y1="0" x2="-8" y2="0"/><line x1="8" y1="0" x2="20" y2="0"/><line x1="0" y1="-20" x2="0" y2="-8"/><line x1="0" y1="8" x2="0" y2="20"/></svg>
 <div id="centre" class="box"></div>
