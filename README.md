@@ -239,10 +239,11 @@ primary in the top box.
 
 The three buttons at the top right highlight brown dwarfs, white dwarfs and
 planet hosts, so they stand out from the stars around them. A highlighted
-object is drawn in its button's colour (magenta, green, or the planet circles'
-cyan) however faint it is, at no less than the floor brightness, and can be
-clicked. A brown or white dwarf that hosts planets takes the cyan when planet
-hosts are on. From Sol, even at a cutoff of 15, every brown dwarf and all but
+object is drawn however faint it is, at no less than the floor brightness, in
+its natural colour inside a ring in its button's colour (magenta, green, or the
+planet circles' cyan). The point is at least 10 px across so the ring shows at
+any distance, and can be clicked. A brown or white dwarf that hosts planets gets
+the cyan ring when planet hosts are on. From Sol, even at a cutoff of 15, every brown dwarf and all but
 about 520 of the 16,869 white dwarfs are too faint to see, so this is the way
 to see them. The buttons start off on every visit and Reset leaves them alone.
 

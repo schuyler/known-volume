@@ -36,6 +36,7 @@ const KEY_ZOOM = 0.8; // camera distance factor per Page Up
 const VIEW_LY = 1; // camera distance from a double-clicked object with no companions, after the glide
 const SYSTEM_FILL = 0.7; // a double-clicked system's tracks span this fraction of the shorter screen dimension
 const RING_PX = 10;
+const HL_MIN_PX = 10; // a highlighted object's point is at least this big, so its ring shows at any distance
 const LABEL_OFFSET = 40; // px right and up from the object to the label's corner (matches #label in index.html)
 const BOX_RADIUS = 14; // matches --radius in index.html
 const ORIGIN = new THREE.Vector3();
@@ -62,7 +63,9 @@ const vertex = `
   uniform vec3 uCentre;
   uniform float STAR_PX, GLOW, M_GLOW, I_FLOOR, M_SAT, M_LIM, TRACK;
   varying vec3 vColor;
+  varying vec3 vTint;
   varying float vI;
+  varying float vHl;
   void main() {
     if (length(position - uCentre) > uRange) { // positions are relative to the render origin
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume, so the point isn't drawn
@@ -72,7 +75,8 @@ const vertex = `
     bool wd = kind > 1.5 && uHlWd > 0.5;
     bool hostOn = host > 0.5 && uHlHost > 0.5;
     bool hl = bd || wd || hostOn;
-    vColor = hostOn ? ${vec3(HL_TINT.host)} : bd ? ${vec3(HL_TINT.bd)} : wd ? ${vec3(HL_TINT.wd)} : color;
+    vColor = color;
+    vTint = hostOn ? ${vec3(HL_TINT.host)} : bd ? ${vec3(HL_TINT.bd)} : ${vec3(HL_TINT.wd)};
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float d = max(length(mv.xyz), 1e-6);
     float m = absG + 5.0 * log2(d / 10.0) * 0.30103;
@@ -80,15 +84,20 @@ const vertex = `
       : I_FLOOR + (1.0 - I_FLOOR) * clamp((M_LIM - m) / (M_LIM - M_SAT), 0.0, 1.0);
     // The centre and its companions peak at no less than twice the track's grey, so each shows on its track.
     if (exempt > 0.5) vI = max(vI, 2.0 * TRACK / max(max(vColor.r, vColor.g), vColor.b));
-    gl_PointSize = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0)) * uPx;
+    vHl = hl ? 1.0 : 0.0;
+    float px = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0));
+    gl_PointSize = (hl ? max(px, ${HL_MIN_PX.toFixed(1)}) : px) * uPx;
     gl_Position = projectionMatrix * mv;
   }`;
 const fragment = `
   varying vec3 vColor;
+  varying vec3 vTint;
   varying float vI;
+  varying float vHl;
   void main() {
     float r = length(gl_PointCoord - 0.5);
-    gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r), 1.0);
+    float ring = vHl * smoothstep(0.30, 0.38, r) * (1.0 - smoothstep(0.42, 0.50, r));
+    gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r) + vTint * ring, 1.0);
   }`;
 // One instance per companion or planet: a circle around its primary or host, facing Sol.
 const trackVertex = `
