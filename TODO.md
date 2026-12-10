@@ -138,14 +138,14 @@
     prefix, or eager only for SIMBAD and catalogue names.
   - Brown dwarfs and white dwarfs are faint (mostly M_G 12–16 and beyond),
     so a magnitude cut drops them a few pc out; the nearest brown dwarfs
-    are G 17–20, and most T and Y dwarfs have no G at all. Highlighted
-    types (see Type filters), planet hosts, and the objects with no
+    are G 17–20, and most T and Y dwarfs have no G at all. The highlightable
+    objects (brown dwarfs, white dwarfs and planet hosts) and the objects with no
     magnitude, which can't be sorted into a band, ship as a layer that's
     always loaded: about 23k objects at 100 pc, perhaps 100k (2.5 MB) at
     200 pc.
-  - Cap the limiting-magnitude slider at 14–15; it goes to 20 now. The cut
-    is on apparent magnitude, so close up everything nearby still loads.
-    Stars visible from Sol, before overfetch:
+  - The limiting-magnitude slider stops at 15, the cap the blocks are sized
+    for. The cut is on apparent magnitude, so close up everything nearby
+    still loads. Stars visible from Sol, before overfetch:
 
     | M_LIM | 100 pc | 200 pc | 300 pc |
     |---|---|---|---|
@@ -153,7 +153,8 @@
     | 14 | 111k | 490k | 1.16M |
     | 16 | 200k | 920k | 2.1M |
 
-    14 if 300 pc is the goal (15 strains phones there), 15 if it's 200 pc.
+    At 300 pc the cap should drop to 14 (15 strains phones there); 15 suits
+    200 pc.
   - Start at 100 pc: build band files from the current data and switch the
     viewer to them, checking against the viewer as it stands, before going
     bigger.
@@ -197,9 +198,10 @@
   star-free layer if SVS publishes one. A glow-only image compresses well,
   likely under 1 MB as JPEG. It needs its own brightness setting against
   the points, and the brightest stars may leave halos that need masking.
-- **Planet host markers.** Something on screen that marks planet hosts from
-  afar; only the click label says so until you're close enough to see their
-  orbit circles.
+- **Planet host markers.** The Planet hosts button draws every host within
+  the view range in cyan; with it off, only the labels say a star has planets
+  until you're close enough to see its orbit circles. A marker that needs no
+  button would show them without hiding the stars' own colours.
 
 - **Pointer to an off-screen Sol.** The gold ring only marks Sol when it's on
   screen. After a double-click frames a nearby system tightly, Sol is usually
@@ -219,6 +221,14 @@
   drag, and a hop of a few AU would be over in a frame, so it may need a floor
   and a cap on the duration.
 
+- **Arrow keys rotate.** Plain arrows pan now (OrbitControls' key handling),
+  and only Ctrl/Cmd/Shift+arrows rotate, by a fixed 2° step per keypress.
+  Plain arrows should rotate instead.
+- **Smooth key rotation.** Rotation by key jumps a step per keypress, at the
+  keyboard's repeat rate. While an arrow is held, the camera should turn
+  continuously at a steady angular speed, starting on keydown and stopping on
+  keyup.
+
 - **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
   close to a large orbit, at the 0.05 AU minimum, the corners show.
 - **Frame a companion's planets.** Double-clicking a primary frames its
@@ -233,12 +243,6 @@
   of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
   "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
 
-- **Type filters.** Highlight brown dwarfs, white dwarfs or planetary systems
-  so they stand out from the 286,000 stars around them. Planetary systems
-  overlap with the planet host markers above. A highlighted object is drawn
-  whatever its magnitude, as the centre's companions are. Objects with no
-  magnitude, drawn at the floor brightness now, show only when their type
-  is highlighted.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 

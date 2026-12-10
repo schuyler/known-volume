@@ -23,6 +23,8 @@ const ZOOM_SPEED = 18;
 const PINCH_ZOOM_SPEED = ZOOM_SPEED / 4; // wheel events with ctrlKey are trackpad pinches; provisional like ZOOM_SPEED
 const REBASE_FACTOR = 100; // keeps float32 rounding near the target to ~0.006 px (6e-8 × 100 × targetDist vs ~1e-3 × targetDist per px)
 const PLANET_TINT = [0.45, 0.85, 1.0];
+const HL_TINT = { bd: [1.0, 0.3, 0.9], wd: [0.4, 1.0, 0.4], host: PLANET_TINT };
+const vec3 = (t) => `vec3(${t.map((c) => c.toFixed(2)).join(", ")})`;
 const TRACK_SEGMENTS = 64;
 const TRACK_MIN_PX = 2; // tracks smaller than this across would draw as stray dots
 const SCALE_MAX_PX = 120;
@@ -49,7 +51,10 @@ const GREEK_RE = new RegExp(`[${Object.keys(GREEK).join("")}]`, "g");
 const vertex = `
   attribute vec3 color;
   attribute float absG;
-  attribute float companionOfCentre;
+  attribute float exempt;
+  attribute float kind; // type code: 0 star, 1 brown dwarf, 2 white dwarf
+  attribute float host;
+  uniform float uHlBd, uHlWd, uHlHost;
   uniform float uPx;
   uniform float uRange;
   uniform vec3 uCentre;
@@ -61,15 +66,18 @@ const vertex = `
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // outside the clip volume, so the point isn't drawn
       return;
     }
-    vColor = color;
+    bool bd = kind > 0.5 && kind < 1.5 && uHlBd > 0.5;
+    bool wd = kind > 1.5 && uHlWd > 0.5;
+    bool hostOn = host > 0.5 && uHlHost > 0.5;
+    bool hl = bd || wd || hostOn;
+    vColor = hostOn ? ${vec3(HL_TINT.host)} : bd ? ${vec3(HL_TINT.bd)} : wd ? ${vec3(HL_TINT.wd)} : color;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float d = max(length(mv.xyz), 1e-6);
     float m = absG + 5.0 * log2(d / 10.0) * 0.30103;
-    vI = absG >= 90.0 ? I_FLOOR
-      : m > M_LIM ? 0.0
+    vI = absG >= 90.0 || m > M_LIM ? (hl ? I_FLOOR : 0.0)
       : I_FLOOR + (1.0 - I_FLOOR) * clamp((M_LIM - m) / (M_LIM - M_SAT), 0.0, 1.0);
-    // Companions of the centre peak at no less than twice the track's grey, so each shows on its track.
-    if (companionOfCentre > 0.5) vI = max(vI, 2.0 * TRACK / max(max(color.r, color.g), color.b));
+    // The centre and its companions peak at no less than twice the track's grey, so each shows on its track.
+    if (exempt > 0.5) vI = max(vI, 2.0 * TRACK / max(max(vColor.r, vColor.g), vColor.b));
     gl_PointSize = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0)) * uPx;
     gl_Position = projectionMatrix * mv;
   }`;
@@ -186,12 +194,14 @@ const typeCode = new Uint8Array(N);
 // (with each Points moved to the origin), which rebase() keeps near the orbit target, so float32 rounding
 // grows with distance from the target, not Sol.
 const files = [];
+const hlUniform = { bd: { value: 0 }, wd: { value: 0 }, host: { value: 0 } };
 const origin = new THREE.Vector3();
 const uCentre = { value: new THREE.Vector3() }; // the centre object's position relative to the origin
 const material = new THREE.ShaderMaterial({
   vertexShader: vertex,
   fragmentShader: fragment,
   uniforms: { uPx: { value: devicePixelRatio }, uRange: { value: NO_LIMIT }, uCentre,
+    uHlBd: hlUniform.bd, uHlWd: hlUniform.wd, uHlHost: hlUniform.host,
     ...Object.fromEntries(Object.keys(settings).map((k) => [k, { value: settings[k] }])) },
   blending: THREE.AdditiveBlending,
   transparent: true,
@@ -278,7 +288,9 @@ function apparentMag(i) {
   const d = Math.max(posOf(i, scratch).distanceTo(camera.position), 1e-6);
   return absG[i] + 5 * Math.log2(d / 10) * 0.30103;
 }
-const drawn = (i) => slot[i] >= 0 && (absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primaryOf[i] === centre);
+const highlighted = (i) => (typeCode[i] === 1 && hlUniform.bd.value) || (typeCode[i] === 2 && hlUniform.wd.value)
+  || (meta.planets[i] && hlUniform.host.value);
+const drawn = (i) => slot[i] >= 0 && (i === centre || primaryOf[i] === centre || highlighted(i) || apparentMag(i) <= settings.M_LIM);
 const posA = new THREE.Vector3();
 const posB = new THREE.Vector3();
 const separation = (a, b) => posOf(a, posA).distanceTo(posOf(b, posB));
@@ -464,19 +476,22 @@ function viewDistance(i) {
   const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
   return Math.max(MIN_DISTANCE_PC, radius / (SYSTEM_FILL * tanHalfFov));
 }
+function markExempt() {
+  for (const f of files) {
+    f.points.geometry.attributes.exempt.array.fill(0);
+    f.points.geometry.attributes.exempt.needsUpdate = true;
+  }
+  for (const k of [centre, ...(companionsOf.get(centre) ?? [])]) {
+    files[slot[k]].points.geometry.attributes.exempt.array[slotIndex[k]] = 1;
+  }
+}
 function goTo(i) {
   centre = i;
   selected = -1;
   pending = -1;
   posOf(i, centrePos);
   uCentre.value.copy(centrePos).sub(origin);
-  for (const f of files) {
-    f.points.geometry.attributes.companionOfCentre.array.fill(0);
-    f.points.geometry.attributes.companionOfCentre.needsUpdate = true;
-  }
-  for (const k of companionsOf.get(i) ?? []) {
-    files[slot[k]].points.geometry.attributes.companionOfCentre.array[slotIndex[k]] = 1;
-  }
+  markExempt();
   glide = {
     delta: centrePos.clone().sub(controls.target),
     r0: camera.position.distanceTo(controls.target),
@@ -611,6 +626,16 @@ document.getElementById("reset").addEventListener("click", () => {
   setSliders();
   saveSettings();
 });
+document.querySelectorAll("#filters button").forEach((b) => {
+  const key = b.dataset.hl;
+  b.style.setProperty("--tint", `rgb(${HL_TINT[key].map((c) => Math.round(255 * c)).join(",")})`);
+  b.addEventListener("click", () => {
+    const on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", on);
+    hlUniform[key].value = on ? 1 : 0;
+    b.blur();
+  });
+});
 const menu = document.getElementById("menu");
 document.getElementById("menu-button").addEventListener("click", () => {
   menu.style.display = menu.style.display === "block" ? "none" : "block";
@@ -661,7 +686,9 @@ function addFile(key, buf, n, fileCentre) {
   const ids = new Uint32Array(buf, 20 * n, n);
   const types = new Uint8Array(buf, 24 * n, n);
   const colors = new Float32Array(3 * n);
-  const companionOfCentre = new Float32Array(n);
+  const exempt = new Float32Array(n);
+  const kinds = new Float32Array(n);
+  const hosts = new Float32Array(n);
   const absGAttr = fileG.map((g) => (Number.isNaN(g) ? MISSING_ABS_G : g));
   const fi = files.length;
   for (let j = 0; j < n; j++) {
@@ -669,6 +696,8 @@ function addFile(key, buf, n, fileCentre) {
     slot[id] = fi;
     slotIndex[id] = j;
     typeCode[id] = types[j];
+    kinds[j] = types[j];
+    hosts[j] = meta.planets[id] ? 1 : 0;
     absG[id] = absGAttr[j];
     colors.set(bpRpColor(bpRp[j]), 3 * j);
   }
@@ -676,7 +705,9 @@ function addFile(key, buf, n, fileCentre) {
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n), 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute("absG", new THREE.BufferAttribute(absGAttr, 1));
-  geometry.setAttribute("companionOfCentre", new THREE.BufferAttribute(companionOfCentre, 1));
+  geometry.setAttribute("exempt", new THREE.BufferAttribute(exempt, 1));
+  geometry.setAttribute("kind", new THREE.BufferAttribute(kinds, 1));
+  geometry.setAttribute("host", new THREE.BufferAttribute(hosts, 1));
   const points = new THREE.Points(geometry, material);
   points.userData.ids = ids;
   const file = { ids, local, centre: fileCentre, points };
@@ -685,7 +716,10 @@ function addFile(key, buf, n, fileCentre) {
   scene.add(points);
   loaded.add(key);
   fillTracks(fi);
-  if (slot[centre] === fi) fillBox(centreBox, centre, ORIGIN, "from Sol");
+  if (slot[centre] === fi) {
+    markExempt();
+    fillBox(centreBox, centre, ORIGIN, "from Sol");
+  }
   if (pending >= 0 && slot[pending] >= 0) goTo(pending);
 }
 

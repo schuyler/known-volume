@@ -14,7 +14,12 @@
   #menu input[type=range] { width: 140px; vertical-align: middle; }
   #menu span { display: inline-block; width: 3em; text-align: right; }
   :root { --stroke: #5a7ccc; --radius: 14px; }
-  .box, #menu, #menu-button, #search-box, #range-box, #results { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
+  .box, #menu, #menu-button, #search-box, #range-box, #results, #filters button { background: rgba(8, 16, 40, 0.8); border: 1px solid var(--stroke); border-radius: var(--radius); }
+  #filters { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #filters button { padding: 6px 12px; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  #filters button::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; }
+  #filters button[aria-pressed=true] { border-color: var(--tint); }
+  #filters button[aria-pressed=true]::before { background: var(--tint); }
   #bottom { position: absolute; z-index: 1; bottom: 10px; left: 50%; transform: translateX(-50%); width: 346px; display: flex; flex-direction: column; gap: 6px; }
   #search-box, #range-box { padding: 8px 12px; }
   #search-box { position: relative; }
@@ -59,11 +64,16 @@
   <label>glow starts (mag)<br><input type="range" data-key="M_GLOW" min="3.5" max="12" step="0.5"><span></span></label>
   <label>floor brightness<br><input type="range" data-key="I_FLOOR" min="0.1" max="1" step="0.05"><span></span></label>
   <label>full brightness (mag)<br><input type="range" data-key="M_SAT" min="-3" max="3" step="0.5"><span></span></label>
-  <label>limiting magnitude<br><input type="range" data-key="M_LIM" min="6" max="20" step="0.5"><span></span></label>
+  <label>limiting magnitude<br><input type="range" data-key="M_LIM" min="6" max="15" step="0.5"><span></span></label>
   <label>track brightness<br><input type="range" data-key="TRACK" min="0.05" max="1" step="0.05"><span></span></label>
   <button id="reset">Reset</button>
 </div>
 <svg id="crosshair"><line x1="-20" y1="0" x2="-8" y2="0"/><line x1="8" y1="0" x2="20" y2="0"/><line x1="0" y1="-20" x2="0" y2="-8"/><line x1="0" y1="8" x2="0" y2="20"/></svg>
+<div id="filters">
+  <button data-hl="bd" aria-pressed="false">Brown dwarfs</button>
+  <button data-hl="wd" aria-pressed="false">White dwarfs</button>
+  <button data-hl="host" aria-pressed="false">Planet hosts</button>
+</div>
 <div id="centre" class="box"></div>
 <div id="bottom">
   <div id="search-box">
