@@ -48,14 +48,33 @@ uv run python -m http.server -d viewer
 ```
 
 Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
-and its `_members` table and writes about 16 MB to `viewer/data/`, so rerun it
+and its `_members` table and writes about 24 MB to `viewer/data/`, so rerun it
 after a build. The page loads all of it at startup except `gaia.bin`, the
 2.4 MB of Gaia DR3 source IDs, which it fetches the first time it shows an
-object whose name is one or a search contains "gaia". The page
-pulls three.js from jsDelivr, so it needs an internet connection.
+object whose name is one or a search contains "gaia", and `bands/`, which it
+doesn't use yet. The page pulls three.js from jsDelivr, so it needs an
+internet connection.
 
-It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
-points, in galactic coordinates with Sol at the origin.
+`bands/` is the same objects again, about 8 MB, cut up so a future version of
+the page can load stars on demand. Stars go into bands 1.5 mag wide in
+absolute G, each on its own grid of cubic blocks centred on Sol. A band's block
+side is the largest power-of-two multiple of 40 pc no bigger than the distance
+at which its brightest stars still reach magnitude 15, and never under 40 pc.
+So the nine brightest bands are one file each, everything from absolute G 10.5
+on sits in 40 pc cells, and from 12.0 on it's one open-ended band (its `faint`
+edge in the manifest is null). Brown dwarfs, white dwarfs, planet hosts and
+objects with no magnitude, plus companions whose primary is one of those, go in
+`layer.bin`, which is meant to be always loaded. Every other companion is filed
+with its system's primary. `manifest.json` lists each band's edges and block
+side, and its files (`<band>/<i>_<j>_<k>.bin`,
+centred on side × (i, j, k)) with their counts. Every file holds 25 bytes per
+object, little-endian, column by column: every object's xyz in pc relative to
+the block centre (to Sol in the layer), then every BP−RP, then every absolute
+G, all float32; then every object's row in the export as uint32; then every
+type as uint8.
+
+The page draws every star, brown dwarf and white dwarf out to 100 pc, about
+305,000 points, in galactic coordinates with Sol at the origin.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate 2° a press
 (Ctrl-arrows too, outside macOS), and Page Up/Down zoom; a notch of the scroll

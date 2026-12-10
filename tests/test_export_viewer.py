@@ -266,3 +266,128 @@ def test_r1_count_matches_duckdb():
         n = con.execute("select count(*) from objects where type != 'planet' and distance_pc <= 100").fetchone()[0]
     df, *_ = ev.load_objects(DB)
     assert len(df) == n
+
+
+def read_bands(out_dir):
+    """id -> (file key, record with absolute position) for every record under bands/."""
+    bands = out_dir / "bands"
+    manifest = json.loads((bands / "manifest.json").read_text())
+    files = [("layer", bands / "layer.bin", 0.0)]
+    for b, band in enumerate(manifest["bands"]):
+        files += [((b, i, j, k), bands / str(b) / f"{i}_{j}_{k}.bin", band["side"] * np.array([i, j, k]))
+                  for i, j, k, _ in band["files"]]
+    records = {}
+    for key, path, centre in files:
+        buf = path.read_bytes()
+        assert len(buf) % 25 == 0
+        n = len(buf) // 25
+        pos = np.frombuffer(buf, "<f4", 3 * n).reshape(n, 3)
+        for r, oid in enumerate(np.frombuffer(buf, "<u4", n, 20 * n)):
+            assert oid not in records
+            records[int(oid)] = (key, dict(
+                pos=pos[r] + centre, bp_rp=np.frombuffer(buf, "<f4", n, 12 * n)[r],
+                abs_g=np.frombuffer(buf, "<f4", n, 16 * n)[r], type=buf[24 * n + r]))
+    return manifest, files, records
+
+
+def band_arrays(rows):
+    """rows: (pos, abs_g, type, primary) -> arrays for write_band_files."""
+    pos, ag, types, primary = zip(*rows)
+    n = len(rows)
+    return (np.array(pos, np.float32), np.zeros(n, np.float32), np.array(ag, np.float32),
+            np.array(types, np.uint8), np.array(primary, np.int32))
+
+
+@pytest.fixture
+def band_frame():
+    df = pd.DataFrame([
+        row("sun", "Sun", ra=0.0, dec=0.0, dist=0.0, gmag=np.nan, bp_rp=np.nan),
+        row("bright", "Bright", ra=30.0, dist=10.0, gmag=0.0),
+        row("mid", "Mid", ra=60.0, dist=10.0, gmag=5.0),
+        row("faint", "Faint", ra=90.0, dist=10.0, gmag=13.0, system_id="s"),
+        row("bd", "BD", "brown_dwarf", ra=120.0, dist=10.0, gmag=14.0),
+        row("wd", "WD", "white_dwarf", ra=150.0, dist=10.0, gmag=12.0),
+        row("none", "NoMag", ra=180.0, dist=10.0, gmag=np.nan, spt=None, bp_rp=np.nan),
+        row("host", "Host", ra=210.0, dist=10.0, gmag=6.0),
+        row("comp", "Comp", ra=90.001, dist=10.0, gmag=15.0, system_id="s"),
+    ])
+    return df, {7: ["Host b"]}
+
+
+def test_band_files_cover_every_object_once(band_frame, tmp_path):
+    df, planets = band_frame
+    ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    _, d = decode(tmp_path)
+    _, _, records = read_bands(tmp_path)
+    assert sorted(records) == list(range(len(df)))
+    for i, (_, rec) in records.items():
+        np.testing.assert_allclose(rec["pos"], d["pos"][i], atol=1e-4)
+        np.testing.assert_allclose([rec["bp_rp"], rec["abs_g"]], [d["bp_rp"][i], d["abs_g"][i]], rtol=1e-6)
+        assert rec["type"] == d["type"][i]
+
+
+def test_band_manifest_matches_disk(band_frame, tmp_path):
+    df, planets = band_frame
+    ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    manifest, files, records = read_bands(tmp_path)
+    assert manifest["origin"] == [0, 0, 0]
+    assert (tmp_path / "bands" / "layer.bin").stat().st_size == 25 * manifest["layer"]
+    listed = [(b, i, j, k, c) for b, band in enumerate(manifest["bands"]) for i, j, k, c in band["files"]]
+    for b, i, j, k, c in listed:
+        assert (tmp_path / "bands" / str(b) / f"{i}_{j}_{k}.bin").stat().st_size == 25 * c
+    assert len(list((tmp_path / "bands").glob("*/*.bin"))) == len(listed)
+    assert manifest["layer"] + sum(c for *_, c in listed) == len(records)
+
+
+def test_band_layer_membership(tmp_path):
+    # 0 BD, 1 WD, 2 host, 3 no magnitude, 4 plain star, 5 star filed with host 2,
+    # 6 WD companion of plain star 4, 7 plain star alone
+    pos, bp_rp, ag, types, primary = band_arrays([
+        ((1, 0, 0), 14.0, 1, -1), ((2, 0, 0), 12.0, 2, -1), ((3, 0, 0), 3.0, 0, -1), ((4, 0, 0), np.nan, 0, -1),
+        ((5, 0, 0), 5.0, 0, -1), ((6, 0, 0), 8.0, 0, 2), ((7, 0, 0), 13.0, 2, 4), ((8, 0, 0), 7.0, 0, -1)])
+    ev.write_band_files(pos, bp_rp, ag, types, primary, [2], tmp_path)
+    manifest, _, records = read_bands(tmp_path)
+    assert {i for i, (key, _) in records.items() if key == "layer"} == {0, 1, 2, 3, 5, 6}
+    assert manifest["layer"] == 6
+    assert sorted(records) == list(range(8))
+
+
+def test_companion_filed_with_primary(tmp_path):
+    # Primary in block 1 of the 40 pc grid, companion alone in block 0.
+    pos, bp_rp, ag, types, primary = band_arrays([((25, 0, 0), 13.0, 0, -1), ((-5, 0, 0), 15.0, 0, 0)])
+    ev.write_band_files(pos, bp_rp, ag, types, primary, [], tmp_path)
+    _, _, records = read_bands(tmp_path)
+    assert records[0][0] == records[1][0] == (0, 1, 0, 0)
+    np.testing.assert_allclose(records[1][1]["pos"], [-5, 0, 0], atol=1e-4)
+
+
+def test_block_side():
+    assert ev.block_side(-6.0) == 81920
+    assert ev.block_side(-1.5) == 10240
+    assert ev.block_side(0.0) == 5120
+    assert ev.block_side(9.0) == 80
+    assert ev.block_side(10.5) == 40  # r = 79 pc
+    assert ev.block_side(12.0) == 40  # r = 39.8 pc
+
+
+def test_band_edges():
+    edges = ev.band_edges([-5.6, 4.0, 20.4])
+    assert len(edges) == 13
+    assert edges[0] == (-6.0, -4.5) and edges[-2] == (10.5, 12.0) and edges[-1] == (12.0, None)
+    assert ev.band_edges([3.2, 4.0])[0] == (3.0, 4.5)
+
+
+def test_band_and_block_follow_the_filing_row(tmp_path):
+    # 0 bright primary in block 1 of a 5120 pc grid, 1 its much fainter companion (own block 0, own band 6),
+    # 2 remainder-band star in block 3 of the 40 pc grid
+    pos, bp_rp, ag, types, primary = band_arrays([
+        ((6000, 0, 0), 0.0, 0, -1), ((-100, 0, 0), 9.0, 0, 0), ((100, 0, 0), 13.0, 0, -1)])
+    ev.write_band_files(pos, bp_rp, ag, types, primary, [], tmp_path)
+    manifest, _, records = read_bands(tmp_path)
+    brights = [b["bright"] for b in manifest["bands"]]
+    filing = np.where(primary >= 0, primary, np.arange(3))
+    for i, (key, _) in records.items():
+        band = np.searchsorted(brights, ag[filing[i]], "right") - 1
+        side = manifest["bands"][band]["side"]
+        assert key == (band, *np.floor(pos[filing[i]] / side + 0.5).astype(int))
+    assert [records[i][0] for i in range(3)] == [(0, 1, 0, 0), (0, 1, 0, 0), (8, 3, 0, 0)]
