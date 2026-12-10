@@ -158,6 +158,16 @@
     viewer to them, checking against the viewer as it stands, before going
     bigger.
 
+- **Dust clouds.** Inside 100 pc there's almost no dust, but a 250–300 pc
+  region reaches the wall of the Local Bubble and the clouds on it: Taurus,
+  Ophiuchus and the Pipe Nebula, Corona Australis, Lupus, Chamaeleon and
+  Musca, the Coalsack (roughly 120–200 pc), and Perseus at about 300 pc.
+  3D dust maps from Gaia could draw them in place: Leike et al. 2020 (a box
+  about 740 pc across at 1–2 pc resolution) and Edenhofer et al. 2024 (to
+  about 1.25 kpc). Rendered as volume or isosurfaces, they'd show the Bubble
+  wall from inside the region, which the skybox can't. Check the cloud
+  distances against the maps before quoting them.
+
 ## Viewer
 
 - **Skybox.** The Milky Way's diffuse glow behind everything: millions of
