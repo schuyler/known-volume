@@ -35,10 +35,16 @@
 - **Clusters chained into one system.** `group_systems` joins pairwise links
   transitively, so co-moving cluster members that pass a wide-binary test
   merge into one system: η Chamaeleontis comes out with 12 companions
-  (EG–EQ Cha, RECX 17, HD 75505), all η Cha cluster siblings about 1 pc
-  apart. GCNS pairs already exclude the Hyades and Coma for this reason.
-  Find which link source chains them and how many other clusters do the
-  same, then stop the chaining.
+  (EG–EQ Cha, RECX 17, HD 75505), all η Cha cluster siblings. SIMBAD lists
+  η Cha as a single star in the cluster Mamajek 1. The chain is 14 GCNS
+  pairs (bound, flagged multiple rather than binary) at 12,862–141,568 au;
+  El-Badry pairs can't chain, since that catalogue keeps only isolated
+  pairs. It's the only GCNS-linked group bigger than four, and nothing past
+  100 pc chains with the current sources. Fix: drop GCNS multiple-flag
+  pairs unless the two names share a base and differ by component suffix
+  (the primary needn't carry "A"), or the pair is closer than 10,000 au.
+  That breaks η Cha into singles and takes the groups from 431 triples and
+  21 quadruples to 381 and 11.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
@@ -47,30 +53,55 @@
 
 - **Bigger volume.** Gaia DR3 has 3.6 million sources with parallax ≥ 5 mas
   and parallax over error ≥ 5, and 8.8 million at 300 pc, against 542k at
-  100 pc (GCNS keeps about 302k of those). At GCNS's keep rate that's about
-  2.0 million objects at 200 pc and 4.9 million at 300 pc, give or take 20%.
+  100 pc (GCNS keeps about 302k of those). Counting the spurious ones by
+  their negative-parallax mirror, scaled to match GCNS at 100 pc, leaves
+  about 2.3 million real objects at 200 pc and 6.6 million at 300 pc.
   Counts grow slower than r³ because the disk's density falls by e every
   300 pc or so from the midplane, and because Gaia loses faint stars with
   distance. GCNS goes only a little past 100 pc, so a bigger volume needs its
   own quality cuts against the spurious sources that crowd the galactic plane,
   and names from catalogue cross-matches: resolving the ~39,000 names the
   build looks up already takes 30 to 90 minutes.
-- **Flyable region with a bright backdrop.** The goal is a region 250–300 pc
-  around Sol that the camera can fly through, with bright stars beyond it
-  drawn but out of reach. There's no geometric limit to how far a bright
-  star shows: the most luminous (M_G −7 to −9) would reach G 12 from 60–150
-  kpc, so in practice dust sets it, at a few kpc in the plane. Gaia has 3.09
-  million stars brighter than G 12 over the whole sky, and only 563k of them
-  are within 300 pc (553k more at 300–500 pc), so a backdrop to apparent
-  magnitude 12 would outweigh the flyable volume. A backdrop limit near 8–9
-  is more like 100k stars, assuming counts roughly triple per magnitude;
-  count it properly first. The backdrop has to be bright enough from
-  anywhere the camera can go, so a star at distance D needs
-  M ≤ M_LIM + 5 − 5 log10(D − R_fly). Every naked-eye star (V < 6.5, about
-  8,900 in SIMBAD) comes along this way. G is observed, so its extinction is
-  right as seen from Sol and slightly off elsewhere in the region. At a
-  backdrop of about 100k stars, points cover every distance; the Milky
-  Way's glow behind them comes from the Skybox below.
+- **Flyable region with outer shells.** A complete inner volume (radius
+  R_fly, 200 pc say) that the camera can fly through, wrapped in concentric
+  shells of brighter stars that it can't.
+  - Outer-shell stars get the same treatment as inner ones: clickable,
+    searchable, a centre box and labels, and the camera turns to face
+    one when it's chosen. But the camera never glides to them.
+  - Zoom-out is clamped so the camera stays within R_fly. What an outer
+    star needs is set by where the camera can be, not by which stars it
+    can glide to. Without the clamp, orbiting out from an edge star would
+    carry the camera past R_fly.
+  - From anywhere the camera can go, a star at distance D shows at the
+    slider's M_LIM if M ≤ M_LIM + 5 − 5 log10(D − R_fly). Every star beyond
+    R_fly brighter than G = M_LIM passes, so using the slider cap here is
+    out of the question. Counted in Gaia DR3 (poe ≥ 5) for R_fly 200: 473k
+    stars at M_LIM 8, 1.59M at 10, 6.0M at 12, 45M at 15. At 15 the
+    200–250 pc shell alone is 1.93M, essentially every real star there,
+    because from a camera at the edge those stars are close.
+  - So each shell gets its own M_LIM, falling outward. Measured for
+    R_fly 200 (the 200 pc volume itself is about 2.3M real objects):
+
+    | Shells (pc @ M_LIM) | Stars |
+    |---|---|
+    | 200–300 @ 12, 300–500 @ 10, beyond @ 8 | 1.86M |
+    | 200–250 @ 12, 250–400 @ 10, beyond @ 8 | 1.52M |
+    | 200–300 @ 11, 300–500 @ 9, beyond @ 8 | 1.28M |
+    | 200–300 @ 10, beyond @ 8 | 0.90M |
+
+    Past a shell's M_LIM, raising the slider adds nothing in that shell,
+    so looking outward from near the edge the sky is thinner than the
+    slider promises. Shells fit the band files: each band's grid just
+    stops at the radius its shells allow.
+  - There's no geometric limit to how far a bright star shows: the most
+    luminous (M_G −7 to −9) would reach G 12 from 60–150 kpc, so in
+    practice dust sets it, at a few kpc in the plane. Past 1 kpc the
+    M_LIM 8 backdrop is only 5.5k stars. Every naked-eye star (V < 6.5,
+    about 8,900 in SIMBAD) comes along. Another 0.77M stars brighter than
+    G 14 have no usable parallax, mostly distant giants or bad astrometry.
+  - G is observed, so its extinction is right as seen from Sol and
+    slightly off elsewhere in the region. The Milky Way's glow behind the
+    points comes from the Skybox below.
 - **Magnitude bands on their own grids.** Millions of stars need loading on
   demand, from plain files on a CDN with no server. From a camera at
   distance d, a star of absolute magnitude M can be drawn if
