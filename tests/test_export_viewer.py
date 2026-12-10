@@ -39,17 +39,19 @@ def frame(tmp_path):
 def decode(out_dir):
     meta = json.loads((out_dir / "meta.json").read_text())
     n = meta["count"]
-    buf = (out_dir / "points.bin").read_bytes()
-    assert len(buf) == 21 * n
+    sbuf = (out_dir / "search.bin").read_bytes()
+    assert len(sbuf) == 6 * n
+    assert not (out_dir / "points.bin").exists()
     mbuf = (out_dir / "meta.bin").read_bytes()
     assert len(mbuf) == 7 * n
     gbuf = (out_dir / "gaia.bin").read_bytes()
     assert len(gbuf) == 8 * n
+    _, _, records = read_bands(out_dir)
+    dense = lambda field: np.array([records[i][1][field] for i in range(n)])
     return meta, dict(
-        pos=np.frombuffer(buf, "<f4", 3 * n).reshape(n, 3),
-        bp_rp=np.frombuffer(buf, "<f4", n, 12 * n),
-        abs_g=np.frombuffer(buf, "<f4", n, 16 * n),
-        type=np.frombuffer(buf, np.uint8, n, 20 * n),
+        pos=dense("pos"), bp_rp=dense("bp_rp"), abs_g=dense("abs_g"), type=dense("type"),
+        rank=np.frombuffer(sbuf, "<u4", n),
+        file=np.frombuffer(sbuf, "<u2", n, 4 * n),
         primary=np.frombuffer(mbuf, "<i4", n).tolist(),
         spt=[meta["spt_table"][c] for c in np.frombuffer(mbuf, "<u2", n, 4 * n)],
         tag=[meta["tag_table"][c] for c in np.frombuffer(mbuf, np.uint8, n, 6 * n)],
@@ -232,7 +234,7 @@ def test_system_primary(tmp_path):
         row("z", "Bright", system_id="s", gmag=7.0, ra=10.002),
         row("p", "P", system_id="t", gmag=np.nan),
         row("q", "Q", system_id="t", gmag=np.nan, ra=10.003),
-        row("solo", "Solo"),
+        row("solo", "Solo", ra=11.0),
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
@@ -317,13 +319,8 @@ def band_frame():
 def test_band_files_cover_every_object_once(band_frame, tmp_path):
     df, planets = band_frame
     ev.write_viewer_data(df, planets, {}, {}, tmp_path)
-    _, d = decode(tmp_path)
     _, _, records = read_bands(tmp_path)
     assert sorted(records) == list(range(len(df)))
-    for i, (_, rec) in records.items():
-        np.testing.assert_allclose(rec["pos"], d["pos"][i], atol=1e-4)
-        np.testing.assert_allclose([rec["bp_rp"], rec["abs_g"]], [d["bp_rp"][i], d["abs_g"][i]], rtol=1e-6)
-        assert rec["type"] == d["type"][i]
 
 
 def test_band_manifest_matches_disk(band_frame, tmp_path):
@@ -341,14 +338,14 @@ def test_band_manifest_matches_disk(band_frame, tmp_path):
 
 def test_band_layer_membership(tmp_path):
     # 0 BD, 1 WD, 2 host, 3 no magnitude, 4 plain star, 5 star filed with host 2,
-    # 6 WD companion of plain star 4, 7 plain star alone
+    # 6 WD companion of plain star 4 (which joins it), 7 plain star alone
     pos, bp_rp, ag, types, primary = band_arrays([
         ((1, 0, 0), 14.0, 1, -1), ((2, 0, 0), 12.0, 2, -1), ((3, 0, 0), 3.0, 0, -1), ((4, 0, 0), np.nan, 0, -1),
         ((5, 0, 0), 5.0, 0, -1), ((6, 0, 0), 8.0, 0, 2), ((7, 0, 0), 13.0, 2, 4), ((8, 0, 0), 7.0, 0, -1)])
     ev.write_band_files(pos, bp_rp, ag, types, primary, [2], tmp_path)
     manifest, _, records = read_bands(tmp_path)
-    assert {i for i, (key, _) in records.items() if key == "layer"} == {0, 1, 2, 3, 5, 6}
-    assert manifest["layer"] == 6
+    assert {i for i, (key, _) in records.items() if key == "layer"} == {0, 1, 2, 3, 4, 5, 6}
+    assert manifest["layer"] == 7
     assert sorted(records) == list(range(8))
 
 
@@ -391,3 +388,34 @@ def test_band_and_block_follow_the_filing_row(tmp_path):
         side = manifest["bands"][band]["side"]
         assert key == (band, *np.floor(pos[filing[i]] / side + 0.5).astype(int))
     assert [records[i][0] for i in range(3)] == [(0, 1, 0, 0), (0, 1, 0, 0), (8, 3, 0, 0)]
+
+
+def test_white_dwarf_at_a_plain_stars_position_sends_both_to_the_layer(tmp_path):
+    pos, bp_rp, ag, types, primary = band_arrays([((5, 0, 0), 13.0, 0, -1), ((5, 0, 0), 12.0, 2, -1), ((9, 0, 0), 13.0, 0, -1)])
+    ev.write_band_files(pos, bp_rp, ag, types, primary, [], tmp_path)
+    _, _, records = read_bands(tmp_path)
+    assert [records[i][0] for i in range(3)] == ["layer", "layer", (0, 0, 0, 0)]
+
+
+def test_unit_chain_is_filed_with_the_brightest_member(tmp_path):
+    # P (0) has companion C (1) in another block; C shares a position with U (2), fainter, which would be in
+    # another band and block alone. Labels need more than one round to reach U. 3 anchors the band edges.
+    pos, bp_rp, ag, types, primary = band_arrays([
+        ((45, 0, 0), 9.0, 0, -1), ((-5, 0, 0), 10.0, 0, 0), ((-5, 0, 0), 18.0, 0, -1), ((200, 0, 0), 0.0, 0, -1)])
+    np.testing.assert_array_equal(ev.filing_units(pos, primary), [0, 0, 0, 3])
+    ev.write_band_files(pos, bp_rp, ag, types, primary, [], tmp_path)
+    _, _, records = read_bands(tmp_path)
+    assert records[0][0] == records[1][0] == records[2][0] == (6, 1, 0, 0)
+
+
+def test_search_file_numbers_and_ranks(band_frame, tmp_path):
+    df, planets = band_frame
+    ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    _, d = decode(tmp_path)
+    manifest, files, records = read_bands(tmp_path)
+    assert [records[i][0] for i in range(len(df))] == [files[f][0] for f in d["file"]]
+    mag = np.where(np.isnan(d["abs_g"]), 99.0, d["abs_g"]) + 5 * np.log10(
+        np.maximum(np.hypot.reduce(d["pos"].astype(float), axis=1), 1e-300) / 10)
+    mag[0] = -np.inf
+    assert d["rank"].tolist() == np.argsort(np.argsort(mag, kind="stable")).tolist()
+    assert d["rank"][0] == 0

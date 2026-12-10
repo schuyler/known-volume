@@ -209,16 +209,55 @@ def block_side(bright_edge):
     return BASE_CELL * 2 ** max(int(k), 0)
 
 
+def search_rank(pos, ag):
+    """id -> rank by magnitude as seen from Sol (0 is the brightest), in float64 as the viewer's search orders results."""
+    with np.errstate(divide="ignore"):
+        mag = np.where(np.isnan(ag), 99.0, ag) + 5 * np.log10(np.hypot.reduce(pos.astype(np.float64), axis=1) / 10)
+    rank = np.empty(len(pos), np.uint32)
+    rank[np.argsort(mag, kind="stable")] = np.arange(len(pos))
+    return rank
+
+
+def filing_units(pos, primary):
+    """id -> label (the lowest id) of its component: objects linked by being a companion or primary, or by sharing a float32 position."""
+    n = len(pos)
+    _, same = np.unique(pos, axis=0, return_inverse=True)
+    first = np.full(same.max() + 1, n)
+    np.minimum.at(first, same.ravel(), np.arange(n))
+    companions = np.flatnonzero(primary >= 0)
+    a = np.concatenate([np.arange(n), companions])
+    b = np.concatenate([first[same.ravel()], primary[companions]])
+    label = np.arange(n)
+    while True:
+        low = np.minimum(label[a], label[b])
+        before = label.copy()
+        np.minimum.at(label, a, low)
+        np.minimum.at(label, b, low)
+        if (label == before).all():
+            return label
+
+
 def write_band_files(pos, bp_rp, ag, types, primary, hosts, out_dir):
-    """Split the objects into the layer and per-band block files under out_dir/bands."""
+    """Split the objects into the layer and per-band block files under out_dir/bands, each filing unit whole.
+
+    Returns id -> file number: 0 is the layer, then the band files in manifest order."""
     bands_dir = out_dir / "bands"
     shutil.rmtree(bands_dir, ignore_errors=True)
     bands_dir.mkdir()
     n = len(pos)
-    filing = np.where(primary >= 0, primary, np.arange(n))
+    unit = filing_units(pos, primary)
     layer = (types != 0) | np.isnan(ag)
     layer[list(hosts)] = True
-    layer |= layer[filing]
+    in_layer = np.zeros(n, bool)
+    np.logical_or.at(in_layer, unit, layer)
+    layer = in_layer[unit]
+    # Each unit files by its brightest member, the lowest id on ties.
+    order = np.lexsort((np.arange(n), ag, unit))
+    heads = order[np.r_[True, unit[order][1:] != unit[order][:-1]]]
+    head_of = np.empty(n, int)
+    head_of[unit[heads]] = heads
+    filing = head_of[unit]
+    file_number = np.zeros(n, np.uint16)
 
     def write(path, ids, centre):
         with open(path, "wb") as f:
@@ -242,8 +281,10 @@ def write_band_files(pos, bp_rp, ag, types, primary, hosts, out_dir):
         (bands_dir / str(b)).mkdir(exist_ok=True)
         write(bands_dir / str(b) / ("_".join(map(str, ijk)) + ".bin"), members, sides[b] * np.array(ijk))
         manifest[b]["files"].append([*map(int, ijk), len(members)])
+        file_number[members] = g + 1
     with open(bands_dir / "manifest.json", "w") as f:
         json.dump({"origin": [0, 0, 0], "layer": len(ids), "bands": manifest}, f)
+    return file_number
 
 
 def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
@@ -256,11 +297,6 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     sun = (dist == 0).to_numpy()
     bp_rp[sun], ag[sun] = SUN_BP_RP, SUN_ABS_G
     types = df.type.map(TYPES.index).to_numpy(np.uint8)
-    with open(out_dir / "points.bin", "wb") as f:
-        f.write(pos.astype("<f4").tobytes())
-        f.write(bp_rp.astype("<f4").tobytes())
-        f.write(ag.astype("<f4").tobytes())
-        f.write(types.tobytes())
     # DR3 names are rebuilt in the viewer from gaia.bin, which it loads only when one is shown or searched for.
     gaia = np.array([int(m[1]) if (m := GAIA_DR3.match(n)) else 0 for n in df.name], dtype="<u8")
     shown_names = [None if g else display_name(n) for n, g in zip(df.name, gaia)]
@@ -270,7 +306,10 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     primary = np.full(len(df), -1, dtype="<i4")
     for c, p in system_primary(df, ag).items():
         primary[c] = p
-    write_band_files(pos, bp_rp, ag, types, primary, planets_by_host, out_dir)
+    file_number = write_band_files(pos, bp_rp, ag, types, primary, planets_by_host, out_dir)
+    with open(out_dir / "search.bin", "wb") as f:
+        f.write(search_rank(pos, ag).astype("<u4").tobytes())
+        f.write(file_number.astype("<u2").tobytes())
     with open(out_dir / "meta.bin", "wb") as f:
         f.write(primary.tobytes())
         f.write(np.array([spt_code[s] for s in spt], dtype="<u2").tobytes())

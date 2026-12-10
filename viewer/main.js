@@ -165,12 +165,13 @@ const [manifest, meta, metaBuf, layerBuf, buf] = await Promise.all([
   fetch("data/meta.json").then((r) => r.json()),
   fetch("data/meta.bin").then((r) => r.arrayBuffer()),
   fetch("data/bands/layer.bin").then((r) => r.arrayBuffer()),
-  fetch("data/points.bin").then((r) => r.arrayBuffer()),
+  fetch("data/search.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
-// points.bin serves search only: result order and fly-to targets for objects whose file isn't loaded.
-const searchPos = new Float32Array(buf, 0, 3 * N);
-const searchG = new Float32Array(buf, 16 * N, N);
+// search.bin serves search only: each object's rank in result order, and the number of the file that holds it
+// (0 is the layer, then the band files in manifest order), so an unloaded result's file can be fetched.
+const searchRank = new Uint32Array(buf, 0, N);
+const fileOf = new Uint16Array(buf, 4 * N, N);
 const primary = new Int32Array(metaBuf, 0, N);
 const sptCode = new Uint16Array(metaBuf, 4 * N, N);
 const tagCode = new Uint8Array(metaBuf, 6 * N, N);
@@ -205,7 +206,6 @@ function posOf(id, out) {
   const j = 3 * slotIndex[id];
   return out.set(centre[0] + local[j], centre[1] + local[j + 1], centre[2] + local[j + 2]);
 }
-const posAny = (id, out) => posOf(id, out) ?? out.fromArray(searchPos, 3 * id);
 
 const companions = [];
 primary.forEach((p, c) => { if (p >= 0) companions.push([c, p]); });
@@ -247,12 +247,11 @@ const hostDir = new THREE.Vector3();
 const planetU = new THREE.Vector3();
 const planetV = new THREE.Vector3();
 const scratch = new THREE.Vector3();
-// Fills the tracks of file fi's objects whose other end is loaded too; the rest keep zero axes, which the
-// track shader hides.
+// Fills the tracks of file fi's objects; the rest keep zero axes, which the track shader hides.
 function fillTracks(fi) {
   const { axisU, axisV, centre } = tracks.geometry.attributes;
   companions.forEach(([c, p], k) => {
-    if (slot[c] < 0 || slot[p] < 0 || (slot[c] !== fi && slot[p] !== fi)) return;
+    if (slot[p] !== fi) return; // the companion is in the same file
     posOf(p, primaryDir);
     toCompanion.copy(posOf(c, scratch)).sub(primaryDir).toArray(axisU.array, 3 * k);
     scratch.copy(primaryDir).sub(origin).toArray(centre.array, 3 * k);
@@ -282,12 +281,13 @@ function apparentMag(i) {
 const drawn = (i) => slot[i] >= 0 && (absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primaryOf[i] === centre);
 const posA = new THREE.Vector3();
 const posB = new THREE.Vector3();
-const separation = (a, b) => posAny(a, posA).distanceTo(posAny(b, posB));
+const separation = (a, b) => posOf(a, posA).distanceTo(posOf(b, posB));
 
 const sol = meta.name.indexOf("Sol");
 let centre = sol;
-const centrePos = new THREE.Vector3().fromArray(searchPos, 3 * sol); // absolute
+const centrePos = new THREE.Vector3(); // absolute; Sol is at the origin
 let selected = -1;
+let pending = -1; // a chosen result whose file is still loading
 let range = NO_LIMIT;
 
 const trackHosts = [[tracks, companions.map(([, p]) => p)], [planetTracks, planets.map(([h]) => h)]];
@@ -313,7 +313,7 @@ function rebase(o) {
 }
 rebase(controls.target);
 
-const inRange = (i) => separation(i, centre) <= range;
+const inRange = (i) => posOf(i, posA).distanceTo(centrePos) <= range;
 const visible = (i) => drawn(i) && inRange(i);
 
 const centreBox = document.getElementById("centre");
@@ -333,15 +333,14 @@ line.setAttribute("y1", -ringEdge);
 line.setAttribute("x2", cornerArc);
 line.setAttribute("y2", -cornerArc);
 
-// Loaded objects at i's position, by id.
+// Objects at i's position, by id; they share i's file.
 function coincident(i) {
   const p = posOf(i, posA);
   if (!p) return [];
   const same = [];
-  for (const { ids, local, centre: c } of files) {
-    for (let j = 0; j < ids.length; j++) {
-      if (c[0] + local[3 * j] === p.x && c[1] + local[3 * j + 1] === p.y && c[2] + local[3 * j + 2] === p.z) same.push(ids[j]);
-    }
+  const { ids, local, centre: c } = files[slot[i]];
+  for (let j = 0; j < ids.length; j++) {
+    if (c[0] + local[3 * j] === p.x && c[1] + local[3 * j + 1] === p.y && c[2] + local[3 * j + 2] === p.z) same.push(ids[j]);
   }
   return same.sort((a, b) => a - b);
 }
@@ -468,14 +467,15 @@ function viewDistance(i) {
 function goTo(i) {
   centre = i;
   selected = -1;
-  posAny(i, centrePos);
+  pending = -1;
+  posOf(i, centrePos);
   uCentre.value.copy(centrePos).sub(origin);
   for (const f of files) {
     f.points.geometry.attributes.companionOfCentre.array.fill(0);
     f.points.geometry.attributes.companionOfCentre.needsUpdate = true;
   }
   for (const k of companionsOf.get(i) ?? []) {
-    if (slot[k] >= 0) files[slot[k]].points.geometry.attributes.companionOfCentre.array[slotIndex[k]] = 1;
+    files[slot[k]].points.geometry.attributes.companionOfCentre.array[slotIndex[k]] = 1;
   }
   glide = {
     delta: centrePos.clone().sub(controls.target),
@@ -495,10 +495,6 @@ renderer.domElement.addEventListener("dblclick", (e) => {
 const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(GREEK_RE, (c) => GREEK[c]).replace(/\s+/g, " ").trim()
   .replace(/\u2212/g, "-").replace(/(?<![^ ])j(?=\d|$)/g, "");
-// Brightness as seen from Sol orders the results; Sol's distance of 0 puts it first.
-const solMag = Array.from({ length: N }, (_, i) =>
-  (Number.isNaN(searchG[i]) ? MISSING_ABS_G : searchG[i])
-    + 5 * Math.log10(Math.hypot(searchPos[3 * i], searchPos[3 * i + 1], searchPos[3 * i + 2]) / 10));
 // obj is what a result stands for: an object appears once, but a host and its planets are separate results.
 // Entries keep a host's row rather than its name, so building the index never needs the Gaia IDs.
 let index;
@@ -515,7 +511,7 @@ function buildIndex() {
   for (const [host, names] of Object.entries(meta.planets)) {
     for (const p of names) index.push({ key: norm(p), label: p, host: Number(host), i: Number(host), obj: obj++ });
   }
-  index.sort((a, b) => solMag[a.i] - solMag[b.i]);
+  index.sort((a, b) => searchRank[a.i] - searchRank[b.i]); // brightness as seen from Sol
 }
 buildIndex();
 
@@ -555,7 +551,11 @@ function clearSearch() {
   showResults();
 }
 function choose(i) {
-  goTo(i);
+  if (slot[i] >= 0) goTo(i);
+  else {
+    pending = i;
+    clearSearch();
+  }
   searchBox.blur();
 }
 function runSearch() {
@@ -639,11 +639,13 @@ function placeScale(targetDist) {
   scaleLabel.textContent = `${+len.toPrecision(1)} ${unit}`;
 }
 
-// Files by key, with the block each covers.
+// Files by key, with the block each covers; keyOfFile is indexed by file number.
 const catalogue = new Map();
+const keyOfFile = ["layer"];
 manifest.bands.forEach(({ bright, side, files: blocks }, band) => {
   for (const [i, j, k, n] of blocks) {
     const key = `${band}/${i}_${j}_${k}`;
+    keyOfFile.push(key);
     catalogue.set(key, { key, band, bright, half: side / 2, n, centre: [side * i, side * j, side * k] });
   }
 });
@@ -669,7 +671,6 @@ function addFile(key, buf, n, fileCentre) {
     typeCode[id] = types[j];
     absG[id] = absGAttr[j];
     colors.set(bpRpColor(bpRp[j]), 3 * j);
-    companionOfCentre[j] = primaryOf[id] === centre ? 1 : 0;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n), 3));
@@ -684,11 +685,8 @@ function addFile(key, buf, n, fileCentre) {
   scene.add(points);
   loaded.add(key);
   fillTracks(fi);
-  if (slot[centre] === fi) {
-    posOf(centre, centrePos);
-    uCentre.value.copy(centrePos).sub(origin);
-  }
-  fillBox(centreBox, centre, ORIGIN, "from Sol"); // the file may hold an object at the centre's position
+  if (slot[centre] === fi) fillBox(centreBox, centre, ORIGIN, "from Sol");
+  if (pending >= 0 && slot[pending] >= 0) goTo(pending);
 }
 
 // Keys of the files the camera needs: the layer, and each band file whose block comes within the visibility
@@ -704,8 +702,11 @@ function neededFiles(cameraPos, centrePosition, mLim, viewRange) {
   return needed;
 }
 
-// Starts fetches up to MAX_INFLIGHT: bright bands first, then the files that became needed most recently.
+// Starts fetches up to MAX_INFLIGHT: the pending result's file first, then bright bands, then the files that
+// became needed most recently.
 function pump(needed) {
+  const first = pending >= 0 ? keyOfFile[fileOf[pending]] : null;
+  if (first) needed.add(first);
   for (const key of neededSince.keys()) if (!needed.has(key)) neededSince.delete(key);
   const queue = [];
   for (const key of needed) {
@@ -713,7 +714,7 @@ function pump(needed) {
     if (!neededSince.has(key)) neededSince.set(key, ++tick);
     queue.push(catalogue.get(key));
   }
-  queue.sort((a, b) => a.band - b.band || neededSince.get(b.key) - neededSince.get(a.key));
+  queue.sort((a, b) => (b.key === first) - (a.key === first) || a.band - b.band || neededSince.get(b.key) - neededSince.get(a.key));
   for (const e of queue.slice(0, MAX_INFLIGHT - inflight.size)) {
     neededSince.delete(e.key);
     inflight.add(e.key);

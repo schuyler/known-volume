@@ -128,12 +128,12 @@
     measured from, intersected with the view range around the centre object.
   - Each file becomes its own `Points` object at blockCentre − origin, so
     rebasing moves objects rather than rewriting every vertex, and positions
-    lose less to float32 rounding than the absolute positions in points.bin
+    lose less to float32 rounding than absolute float32 positions
     (about 1 AU at 100 pc).
   - The viewer indexes everything by row (primaries, planets, search,
     picking); with lazy loading those need stable global ids, and search
-    needs its own index carrying each name's position, so a result can fly
-    there and load around it. At 200 pc the search names alone are about
+    needs its own index carrying each object's file number, so choosing a
+    result can fetch its file and fly there. At 200 pc the search names alone are about
     8 MB, too much to load up front, so search needs splitting too: by
     prefix, or eager only for SIMBAD and catalogue names.
   - Brown dwarfs and white dwarfs are faint (mostly M_G 12–16 and beyond),
@@ -141,7 +141,7 @@
     are G 17–20, and most T and Y dwarfs have no G at all. Highlighted
     types (see Type filters), planet hosts, and the objects with no
     magnitude, which can't be sorted into a band, ship as a layer that's
-    always loaded: about 18k objects at 100 pc, perhaps 100k (2.5 MB) at
+    always loaded: about 23k objects at 100 pc, perhaps 100k (2.5 MB) at
     200 pc.
   - Cap the limiting-magnitude slider at 14–15; it goes to 20 now. The cut
     is on apparent magnitude, so close up everything nearby still loads.
