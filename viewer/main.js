@@ -525,7 +525,7 @@ function runSearch() {
   showResults();
 }
 searchBox.addEventListener("input", () => {
-  if (/gaia|dr3|\d{4}/.test(norm(searchBox.value))) loadGaia();
+  if (norm(searchBox.value).includes("gaia")) loadGaia();
   runSearch();
 });
 searchBox.addEventListener("keydown", (e) => {
