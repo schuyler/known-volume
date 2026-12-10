@@ -198,10 +198,13 @@
   star-free layer if SVS publishes one. A glow-only image compresses well,
   likely under 1 MB as JPEG. It needs its own brightness setting against
   the points, and the brightest stars may leave halos that need masking.
-- **Planet host markers.** The Planet hosts button draws every host within
-  the view range in cyan; with it off, only the labels say a star has planets
-  until you're close enough to see its orbit circles. A marker that needs no
-  button would show them without hiding the stars' own colours.
+- **Ring planet hosts instead of tinting them.** The Planet hosts button
+  draws hosts in cyan in place of their BP−RP colour. That suits brown and
+  white dwarfs, which are nearly all invisible otherwise, but 1,069 of the
+  1,092 hosts are visible from Sol at a cutoff of 15 anyway, so for them the
+  tint mostly throws away what kind of star each is. With the button on, a
+  host should keep its own colour inside a thin cyan ring. Keep it behind the
+  button: about 1,100 rings at once would clutter the sky.
 
 - **Pointer to an off-screen Sol.** The gold ring only marks Sol when it's on
   screen. After a double-click frames a nearby system tightly, Sol is usually
