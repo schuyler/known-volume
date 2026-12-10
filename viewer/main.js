@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-const TYPE_COLORS = [[0.95, 0.9, 0.78], [0.8, 0.38, 0.17], [0.44, 0.72, 1.0]];
 const NEUTRAL = [0.5, 0.5, 0.5];
 const BP_RP_STOPS = [
   [-0.4, [0.61, 0.70, 1.0]],
@@ -51,7 +50,6 @@ const vertex = `
   attribute float absG;
   attribute float companionOfCentre;
   uniform float uPx;
-  uniform float uMode;
   uniform float uRange;
   uniform vec3 uCentre;
   uniform float STAR_PX, GLOW, M_GLOW, I_FLOOR, M_SAT, M_LIM, TRACK;
@@ -64,33 +62,22 @@ const vertex = `
     }
     vColor = color;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    if (uMode < 0.5) {
-      vI = 1.0;
-      gl_PointSize = clamp(300.0 / -mv.z, 1.5, 24.0) * uPx;
-    } else {
-      float d = max(length(mv.xyz), 1e-6);
-      float m = absG + 5.0 * log2(d / 10.0) * 0.30103;
-      vI = absG >= 90.0 ? I_FLOOR
-        : m > M_LIM ? 0.0
-        : I_FLOOR + (1.0 - I_FLOOR) * clamp((M_LIM - m) / (M_LIM - M_SAT), 0.0, 1.0);
-      // Companions of the centre peak at no less than twice the track's grey, so each shows on its track.
-      if (companionOfCentre > 0.5) vI = max(vI, 2.0 * TRACK / max(max(color.r, color.g), color.b));
-      gl_PointSize = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0)) * uPx;
-    }
+    float d = max(length(mv.xyz), 1e-6);
+    float m = absG + 5.0 * log2(d / 10.0) * 0.30103;
+    vI = absG >= 90.0 ? I_FLOOR
+      : m > M_LIM ? 0.0
+      : I_FLOOR + (1.0 - I_FLOOR) * clamp((M_LIM - m) / (M_LIM - M_SAT), 0.0, 1.0);
+    // Companions of the centre peak at no less than twice the track's grey, so each shows on its track.
+    if (companionOfCentre > 0.5) vI = max(vI, 2.0 * TRACK / max(max(color.r, color.g), color.b));
+    gl_PointSize = STAR_PX * (1.0 + (GLOW - 1.0) * clamp((M_GLOW - m) / (M_GLOW - M_SAT), 0.0, 1.0)) * uPx;
     gl_Position = projectionMatrix * mv;
   }`;
 const fragment = `
-  uniform float uMode;
   varying vec3 vColor;
   varying float vI;
   void main() {
     float r = length(gl_PointCoord - 0.5);
-    if (uMode < 0.5) {
-      if (r > 0.5) discard;
-      gl_FragColor = vec4(vColor, 1.0);
-    } else {
-      gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r), 1.0);
-    }
+    gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r), 1.0);
   }`;
 // One instance per companion or planet: a circle around its primary or host, facing Sol.
 const trackVertex = `
@@ -198,8 +185,11 @@ geometry.setAttribute("companionOfCentre", new THREE.BufferAttribute(companionOf
 const material = new THREE.ShaderMaterial({
   vertexShader: vertex,
   fragmentShader: fragment,
-  uniforms: { uPx: { value: devicePixelRatio }, uMode: { value: 0 }, uRange: { value: NO_LIMIT }, uCentre,
+  uniforms: { uPx: { value: devicePixelRatio }, uRange: { value: NO_LIMIT }, uCentre,
     ...Object.fromEntries(Object.keys(settings).map((k) => [k, { value: settings[k] }])) },
+  blending: THREE.AdditiveBlending,
+  transparent: true,
+  depthWrite: false,
 });
 const points = new THREE.Points(geometry, material);
 scene.add(points);
@@ -255,20 +245,7 @@ planets.forEach(([h, a], k) => {
   planetU.multiplyScalar(a).toArray(planetTracks.geometry.attributes.axisU.array, 3 * k);
 });
 
-let mode = "type";
-function encode(m) {
-  mode = m;
-  for (let i = 0; i < N; i++) colors.set(m === "type" ? TYPE_COLORS[typeCode[i]] : bpRpColor(bpRp[i]), 3 * i);
-  geometry.attributes.color.needsUpdate = true;
-  const stellar = m === "stellar";
-  material.uniforms.uMode.value = stellar ? 1 : 0;
-  material.blending = stellar ? THREE.AdditiveBlending : THREE.NormalBlending;
-  material.transparent = stellar;
-  material.depthWrite = !stellar;
-}
-encode("stellar");
-document.querySelectorAll("input[name=enc]").forEach((el) =>
-  el.addEventListener("change", () => encode(el.value)));
+for (let i = 0; i < N; i++) colors.set(bpRpColor(bpRp[i]), 3 * i);
 
 const raycaster = new THREE.Raycaster();
 
@@ -308,7 +285,7 @@ function rebase(o) {
 rebase(controls.target);
 
 const inRange = (i) => separation(i, centre) <= range;
-const visible = (i) => inRange(i) && (mode === "type" || drawn(i));
+const visible = (i) => inRange(i) && drawn(i);
 
 const centreBox = document.getElementById("centre");
 const label = document.getElementById("label");
@@ -389,7 +366,7 @@ function pick(event) {
     ((event.clientX - rect.left) / rect.width) * 2 - 1,
     -((event.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const px = mode === "stellar" ? Math.max(PICK_PX, settings.STAR_PX * settings.GLOW / 2) : PICK_PX;
+  const px = Math.max(PICK_PX, settings.STAR_PX * settings.GLOW / 2);
   const tolerance = px * THREE.MathUtils.degToRad(camera.fov) / rect.height;
   // World radius wide enough for the farthest point in the volume; the angular filter does the real work.
   raycaster.params.Points.threshold = tolerance * (camera.position.length() + 100);

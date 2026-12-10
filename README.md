@@ -176,10 +176,6 @@ guess from the spectral class letter. Objects with neither colour nor spectral
 type, about 6,400 of them, nearly all faint stars, come out grey; anything with
 no magnitude at all is drawn at the floor brightness.
 
-There's also a view that colours by type (cream for stars, orange for brown
-dwarfs, blue for white dwarfs, all the same size). Its switch is hidden; take
-`display: none` off `#controls` in `viewer/index.html` to get it back.
-
 The Sun has no Gaia photometry or spectral type in the database, so the export
 hardcodes them: BP−RP 0.82 and M_G 4.67 from Casagrande & VandenBerg (2018),
 and G2V.

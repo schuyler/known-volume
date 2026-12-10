@@ -196,9 +196,6 @@
   of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
   "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
 
-- **Remove type mode.** The colour-by-type encoding draws every point
-  regardless of magnitude, which magnitude bands can't serve. Drop it
-  and its radio buttons; stellar rendering becomes the only mode.
 - **Type filters.** Highlight brown dwarfs, white dwarfs or planetary systems
   so they stand out from the 286,000 stars around them. Planetary systems
   overlap with the planet host markers above. A highlighted object is drawn
