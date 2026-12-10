@@ -56,6 +56,26 @@ after a build. At startup the page loads `meta.json`, `meta.bin`,
 object whose name is one or a search contains "gaia". The page pulls three.js
 from jsDelivr, so it needs an internet connection.
 
+The published viewer is at https://schuyler.github.io/known-volume/, which
+GitHub redirects to https://schuyler.info/known-volume/. Each push to main
+publishes `viewer/` there through the Pages workflow in
+`.github/workflows/pages.yml`. The data lives in a separate repo,
+[known-volume-data](https://github.com/schuyler/known-volume-data), served
+alongside it at `/known-volume-data/`, so the exported binaries never enter
+this repo's history. The page reads its data from there whenever its path
+starts with `/known-volume/`, and from `data/` otherwise. To publish the data:
+
+```
+scripts/deploy_data.sh
+```
+
+It replaces the data repo's contents with what's in `viewer/data/` as a single
+commit, so that repo's history stays one commit long, and names the
+known-volume commit it was run from. It doesn't run the export. Deploy the
+data before pushing code that reads a new format. GitHub Pages caches every
+file for 10 minutes and doesn't let you change that, so for a few minutes
+after a deploy a visitor can still get the old files.
+
 `bands/` holds the stars cut up for loading on demand, about 8 MB in all;
 from the default starting view at the default settings the page needs 26 of
 its 277 band files. Stars go into bands 1.5 mag wide in

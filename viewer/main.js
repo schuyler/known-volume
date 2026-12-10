@@ -11,6 +11,8 @@ const BP_RP_STOPS = [
 ];
 const DEFAULTS = { STAR_PX: 6, GLOW: 4, M_GLOW: 8, I_FLOOR: 0.1, M_SAT: 1, M_LIM: 12, TRACK: 0.2 };
 const SETTINGS_KEY = "known-volume-settings";
+// Published, the page is at /known-volume/ and the data is a sibling Pages site; served locally, it's data/.
+const DATA = location.pathname.startsWith("/known-volume/") ? "/known-volume-data/" : "data/";
 const MISSING_ABS_G = 99; // sentinel: NaN isn't reliable in GLSL
 const LY_PER_PC = 3.26156;
 const AU_PER_LY = 63241;
@@ -169,11 +171,11 @@ function bpRpColor(v) {
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
 
 const [manifest, meta, metaBuf, layerBuf, buf] = await Promise.all([
-  fetch("data/bands/manifest.json").then((r) => r.json()),
-  fetch("data/meta.json").then((r) => r.json()),
-  fetch("data/meta.bin").then((r) => r.arrayBuffer()),
-  fetch("data/bands/layer.bin").then((r) => r.arrayBuffer()),
-  fetch("data/search.bin").then((r) => r.arrayBuffer()),
+  fetch(DATA + "bands/manifest.json").then((r) => r.json()),
+  fetch(DATA + "meta.json").then((r) => r.json()),
+  fetch(DATA + "meta.bin").then((r) => r.arrayBuffer()),
+  fetch(DATA + "bands/layer.bin").then((r) => r.arrayBuffer()),
+  fetch(DATA + "search.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
 // search.bin serves search only: each object's rank in result order, and the number of the file that holds it
@@ -361,7 +363,7 @@ function coincident(i) {
 let gaia = null;
 let gaiaLoad = null;
 function loadGaia() {
-  gaiaLoad ??= fetch("data/gaia.bin").then((r) => r.arrayBuffer()).then((b) => {
+  gaiaLoad ??= fetch(DATA + "gaia.bin").then((r) => r.arrayBuffer()).then((b) => {
     gaia = new BigUint64Array(b);
     buildIndex();
     fillBox(centreBox, centre, ORIGIN, "from Sol");
@@ -752,7 +754,7 @@ function pump(needed) {
   for (const e of queue.slice(0, MAX_INFLIGHT - inflight.size)) {
     neededSince.delete(e.key);
     inflight.add(e.key);
-    fetch(`data/bands/${e.key}.bin`).then((r) => r.arrayBuffer()).then((b) => {
+    fetch(`${DATA}bands/${e.key}.bin`).then((r) => r.arrayBuffer()).then((b) => {
       inflight.delete(e.key);
       addFile(e.key, b, e.n, e.centre);
     });
