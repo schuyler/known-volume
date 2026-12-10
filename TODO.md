@@ -246,6 +246,20 @@
   of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
   "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
 
+- **Single stars with no magnitude.** 560 stars with no magnitude are
+  neither planet hosts nor companions, so no highlight button covers them
+  and they're drawn only when they're in the top box. You can reach one
+  only by searching for its name. Some setting should draw them, so they
+  can be found by browsing.
+- **Circles around undrawn companions.** A companion with no magnitude
+  isn't drawn unless its primary is in the top box, but its grey circle
+  still is, so the circle runs through an empty spot. The one planet host
+  with no magnitude gets planet circles around nothing when planet hosts are
+  off. The track shader should skip a circle whose companion or host isn't
+  drawn.
+- **Highlight buttons on narrow screens.** On a phone the top box (top
+  centre, up to 360 px wide) may overlap the highlight buttons at the top
+  right. Untested; if it does, a media query could move them.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
