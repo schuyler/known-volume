@@ -49,14 +49,17 @@ uv run python -m http.server -d viewer
 
 Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
 and its `_members` table and writes about 24 MB to `viewer/data/`, so rerun it
-after a build. The page loads all of it at startup except `gaia.bin`, the
-2.4 MB of Gaia DR3 source IDs, which it fetches the first time it shows an
-object whose name is one or a search contains "gaia", and `bands/`, which it
-doesn't use yet. The page pulls three.js from jsDelivr, so it needs an
-internet connection.
+after a build. At startup the page loads `meta.json`, `meta.bin`,
+`points.bin` (for search, and the positions of objects whose band file hasn't
+loaded), and from `bands/` the manifest and
+`layer.bin`. It fetches the rest of `bands/` as the camera needs it, and
+`gaia.bin`, the 2.4 MB of Gaia DR3 source IDs, the first time it shows an
+object whose name is one or a search contains "gaia". The page pulls three.js
+from jsDelivr, so it needs an internet connection.
 
-`bands/` is the same objects again, about 8 MB, cut up so a future version of
-the page can load stars on demand. Stars go into bands 1.5 mag wide in
+`bands/` holds the stars cut up for loading on demand, about 8 MB in all;
+from the default starting view at the default settings the page needs 26 of
+its 277 band files. Stars go into bands 1.5 mag wide in
 absolute G, each on its own grid of cubic blocks centred on Sol. A band's block
 side is the largest power-of-two multiple of 40 pc no bigger than the distance
 at which its brightest stars still reach magnitude 15, and never under 40 pc.
@@ -64,10 +67,13 @@ So the nine brightest bands are one file each, everything from absolute G 10.5
 on sits in 40 pc cells, and from 12.0 on it's one open-ended band (its `faint`
 edge in the manifest is null). Brown dwarfs, white dwarfs, planet hosts and
 objects with no magnitude, plus companions whose primary is one of those, go in
-`layer.bin`, which is meant to be always loaded. Every other companion is filed
-with its system's primary. `manifest.json` lists each band's edges and block
-side, and its files (`<band>/<i>_<j>_<k>.bin`,
-centred on side × (i, j, k)) with their counts. Every file holds 25 bytes per
+`layer.bin`, which is always loaded. Every other companion is filed with its
+system's primary. A band file loads once its block comes within the distance
+from the camera at which the band's brightest stars reach the cutoff
+magnitude, and within the view range of the centre object; nothing is
+unloaded. `manifest.json` lists each band's edges and block side, and its
+files (`<band>/<i>_<j>_<k>.bin`, centred on side × (i, j, k)) with their
+counts. Every file holds 25 bytes per
 object, little-endian, column by column: every object's xyz in pc relative to
 the block centre (to Sol in the layer), then every BP−RP, then every absolute
 G, all float32; then every object's row in the export as uint32; then every
@@ -129,7 +135,8 @@ name, then one line with "Variable" or "Binary" if the name comes from one of
 those catalogues, the spectral type in words with its class (or, failing that,
 the type unless it's an ordinary star), the absolute magnitude ("Mag", G or
 failing that V) and a rough distance (in AU under a tenth of a light-year), then
-any planets. Where several objects share a position, they're all listed.
+any planets. Where several objects share a position, they're all listed, once
+their band files have loaded.
 
 The spectral type reads like "Red dwarf (M3)" for M3.5V or "White dwarf (DA)"
 for DA1.2: a colour from the class letter (O and B blue, A white, F
@@ -161,7 +168,8 @@ up as a pair once you zoom in close. It does mean a companion's distance is its
 system's: Rigel Kentaurus and Toliman (α Cen A and B) sit at Proxima's 4.2 ly.
 
 Each companion gets a faint grey circle around the brightest member of its
-system, through the companion and facing Sol. Don't read it as the orbit: the
+system, through the companion and facing Sol, once both stars' files have
+loaded. Don't read it as the orbit: the
 database has no orbits for stars, only where they sit on the sky, so the circle
 is just the separation you'd see from here, and the real orbit is probably
 bigger and tilted. In a triple or bigger, every companion circles the brightest

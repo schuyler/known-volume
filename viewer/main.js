@@ -34,7 +34,8 @@ const SYSTEM_FILL = 0.7; // a double-clicked system's tracks span this fraction 
 const RING_PX = 10;
 const LABEL_OFFSET = 40; // px right and up from the object to the label's corner (matches #label in index.html)
 const BOX_RADIUS = 14; // matches --radius in index.html
-const ORIGIN = [0, 0, 0];
+const ORIGIN = new THREE.Vector3();
+const MAX_INFLIGHT = 6; // a browser's per-host HTTP/1.1 connection limit
 const ROTATE_STEP = THREE.MathUtils.degToRad(2);
 const POLAR_EPS = 1e-6; // OrbitControls keeps the polar angle this far from the poles
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -159,33 +160,33 @@ function bpRpColor(v) {
 
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
 
-const [buf, meta, metaBuf] = await Promise.all([
-  fetch("data/points.bin").then((r) => r.arrayBuffer()),
+const [manifest, meta, metaBuf, layerBuf, buf] = await Promise.all([
+  fetch("data/bands/manifest.json").then((r) => r.json()),
   fetch("data/meta.json").then((r) => r.json()),
   fetch("data/meta.bin").then((r) => r.arrayBuffer()),
+  fetch("data/bands/layer.bin").then((r) => r.arrayBuffer()),
+  fetch("data/points.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
-const pos = new Float32Array(buf, 0, 3 * N);
-const bpRp = new Float32Array(buf, 12 * N, N);
-const absG = new Float32Array(buf, 16 * N, N).map((g) => (Number.isNaN(g) ? MISSING_ABS_G : g));
-const typeCode = new Uint8Array(buf, 20 * N, N);
+// points.bin serves search only: result order and fly-to targets for objects whose file isn't loaded.
+const searchPos = new Float32Array(buf, 0, 3 * N);
+const searchG = new Float32Array(buf, 16 * N, N);
 const primary = new Int32Array(metaBuf, 0, N);
 const sptCode = new Uint16Array(metaBuf, 4 * N, N);
 const tagCode = new Uint8Array(metaBuf, 6 * N, N);
 
-// pos holds absolute positions for all JS logic. The GPU gets positions relative to a render origin (rel, with
-// the Points object moved to the origin), which rebase() keeps near the orbit target, so float32 rounding
+// Per object, filled as its file loads (slot is -1 until then).
+const slot = new Int32Array(N).fill(-1); // index into files
+const slotIndex = new Int32Array(N); // index within that file
+const absG = new Float32Array(N).fill(MISSING_ABS_G);
+const typeCode = new Uint8Array(N);
+
+// Files hold positions relative to their centre. The GPU gets positions relative to a render origin
+// (with each Points moved to the origin), which rebase() keeps near the orbit target, so float32 rounding
 // grows with distance from the target, not Sol.
+const files = [];
 const origin = new THREE.Vector3();
 const uCentre = { value: new THREE.Vector3() }; // the centre object's position relative to the origin
-const rel = new Float32Array(3 * N);
-const colors = new Float32Array(3 * N);
-const geometry = new THREE.BufferGeometry();
-geometry.setAttribute("position", new THREE.BufferAttribute(rel, 3));
-geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-geometry.setAttribute("absG", new THREE.BufferAttribute(absG, 1));
-const companionOfCentre = new Float32Array(N);
-geometry.setAttribute("companionOfCentre", new THREE.BufferAttribute(companionOfCentre, 1));
 const material = new THREE.ShaderMaterial({
   vertexShader: vertex,
   fragmentShader: fragment,
@@ -195,8 +196,16 @@ const material = new THREE.ShaderMaterial({
   transparent: true,
   depthWrite: false,
 });
-const points = new THREE.Points(geometry, material);
-scene.add(points);
+
+// Absolute position of a loaded object, or null.
+function posOf(id, out) {
+  const s = slot[id];
+  if (s < 0) return null;
+  const { local, centre } = files[s];
+  const j = 3 * slotIndex[id];
+  return out.set(centre[0] + local[j], centre[1] + local[j + 1], centre[2] + local[j + 2]);
+}
+const posAny = (id, out) => posOf(id, out) ?? out.fromArray(searchPos, 3 * id);
 
 const companions = [];
 primary.forEach((p, c) => { if (p >= 0) companions.push([c, p]); });
@@ -230,67 +239,82 @@ function makeTracks(n, tint) {
   return lines;
 }
 const tracks = makeTracks(companions.length, [1, 1, 1]);
-const toCompanion = new THREE.Vector3();
-const primaryDir = new THREE.Vector3();
-companions.forEach(([c, p], k) => {
-  primaryDir.fromArray(pos, 3 * p);
-  toCompanion.fromArray(pos, 3 * c).sub(primaryDir).toArray(tracks.geometry.attributes.axisU.array, 3 * k);
-  primaryDir.normalize().cross(toCompanion).toArray(tracks.geometry.attributes.axisV.array, 3 * k);
-});
-
 const planets = Object.entries(meta.orbits).flatMap(([h, as]) => as.map((a) => [Number(h), a * PC_PER_AU]));
 const planetTracks = makeTracks(planets.length, PLANET_TINT);
+const toCompanion = new THREE.Vector3();
+const primaryDir = new THREE.Vector3();
 const hostDir = new THREE.Vector3();
 const planetU = new THREE.Vector3();
 const planetV = new THREE.Vector3();
-planets.forEach(([h, a], k) => {
-  hostDir.fromArray(pos, 3 * h).normalize();
-  planetU.crossVectors(hostDir, Z_AXIS).normalize();
-  planetV.crossVectors(hostDir, planetU).multiplyScalar(a).toArray(planetTracks.geometry.attributes.axisV.array, 3 * k);
-  planetU.multiplyScalar(a).toArray(planetTracks.geometry.attributes.axisU.array, 3 * k);
-});
-
-for (let i = 0; i < N; i++) colors.set(bpRpColor(bpRp[i]), 3 * i);
+const scratch = new THREE.Vector3();
+// Fills the tracks of file fi's objects whose other end is loaded too; the rest keep zero axes, which the
+// track shader hides.
+function fillTracks(fi) {
+  const { axisU, axisV, centre } = tracks.geometry.attributes;
+  companions.forEach(([c, p], k) => {
+    if (slot[c] < 0 || slot[p] < 0 || (slot[c] !== fi && slot[p] !== fi)) return;
+    posOf(p, primaryDir);
+    toCompanion.copy(posOf(c, scratch)).sub(primaryDir).toArray(axisU.array, 3 * k);
+    scratch.copy(primaryDir).sub(origin).toArray(centre.array, 3 * k);
+    primaryDir.normalize().cross(toCompanion).toArray(axisV.array, 3 * k);
+  });
+  const attrs = planetTracks.geometry.attributes;
+  planets.forEach(([h, a], k) => {
+    if (slot[h] !== fi) return;
+    posOf(h, hostDir);
+    scratch.copy(hostDir).sub(origin).toArray(attrs.centre.array, 3 * k);
+    hostDir.normalize();
+    planetU.crossVectors(hostDir, Z_AXIS).normalize();
+    planetV.crossVectors(hostDir, planetU).multiplyScalar(a).toArray(attrs.axisV.array, 3 * k);
+    planetU.multiplyScalar(a).toArray(attrs.axisU.array, 3 * k);
+  });
+  for (const a of [axisU, axisV, centre, attrs.axisU, attrs.axisV, attrs.centre]) a.needsUpdate = true;
+}
 
 const raycaster = new THREE.Raycaster();
 
 // Apparent magnitude from the camera, as the shader computes it; Infinity when there's no magnitude.
 function apparentMag(i) {
   if (absG[i] >= 90) return Infinity;
-  const d = Math.max(Math.hypot(pos[3 * i] - camera.position.x, pos[3 * i + 1] - camera.position.y,
-    pos[3 * i + 2] - camera.position.z), 1e-6);
+  const d = Math.max(posOf(i, scratch).distanceTo(camera.position), 1e-6);
   return absG[i] + 5 * Math.log2(d / 10) * 0.30103;
 }
-const drawn = (i) => absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primaryOf[i] === centre;
-const separation = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1],
-  pos[3 * a + 2] - pos[3 * b + 2]);
+const drawn = (i) => slot[i] >= 0 && (absG[i] >= 90 || apparentMag(i) <= settings.M_LIM || primaryOf[i] === centre);
+const posA = new THREE.Vector3();
+const posB = new THREE.Vector3();
+const separation = (a, b) => posAny(a, posA).distanceTo(posAny(b, posB));
 
 const sol = meta.name.indexOf("Sol");
 let centre = sol;
+const centrePos = new THREE.Vector3().fromArray(searchPos, 3 * sol); // absolute
 let selected = -1;
 let range = NO_LIMIT;
 
 const trackHosts = [[tracks, companions.map(([, p]) => p)], [planetTracks, planets.map(([h]) => h)]];
+function placeFile({ points, ids, local, centre: c }) {
+  const position = points.geometry.attributes.position;
+  for (let k = 0; k < 3 * ids.length; k++) position.array[k] = c[k % 3] + local[k] - origin.getComponent(k % 3);
+  position.needsUpdate = true;
+  points.geometry.computeBoundingSphere(); // three caches it; raycasting and culling use it
+  points.position.copy(origin);
+}
 function rebase(o) {
   origin.copy(o); // a copy: aliasing controls.target would make the rebase check always 0
-  for (let k = 0; k < 3 * N; k++) rel[k] = pos[k] - origin.getComponent(k % 3);
+  files.forEach(placeFile);
   for (const [lines, hosts] of trackHosts) {
     const attr = lines.geometry.attributes.centre;
     hosts.forEach((h, k) => {
-      for (let j = 0; j < 3; j++) attr.array[3 * k + j] = pos[3 * h + j] - origin.getComponent(j);
+      if (posOf(h, scratch)) scratch.sub(origin).toArray(attr.array, 3 * k);
     });
     attr.needsUpdate = true;
     lines.position.copy(origin);
   }
-  geometry.attributes.position.needsUpdate = true;
-  geometry.computeBoundingSphere(); // three caches it; raycasting and culling use it
-  points.position.copy(origin);
-  uCentre.value.fromArray(pos, 3 * centre).sub(origin);
+  uCentre.value.copy(centrePos).sub(origin);
 }
 rebase(controls.target);
 
 const inRange = (i) => separation(i, centre) <= range;
-const visible = (i) => inRange(i) && drawn(i);
+const visible = (i) => drawn(i) && inRange(i);
 
 const centreBox = document.getElementById("centre");
 const label = document.getElementById("label");
@@ -309,8 +333,18 @@ line.setAttribute("y1", -ringEdge);
 line.setAttribute("x2", cornerArc);
 line.setAttribute("y2", -cornerArc);
 
-const samePos = (a, b) => pos[3 * a] === pos[3 * b] && pos[3 * a + 1] === pos[3 * b + 1] && pos[3 * a + 2] === pos[3 * b + 2];
-const coincident = (i) => Array.from({ length: N }, (_, j) => j).filter((j) => samePos(i, j));
+// Loaded objects at i's position, by id.
+function coincident(i) {
+  const p = posOf(i, posA);
+  if (!p) return [];
+  const same = [];
+  for (const { ids, local, centre: c } of files) {
+    for (let j = 0; j < ids.length; j++) {
+      if (c[0] + local[3 * j] === p.x && c[1] + local[3 * j + 1] === p.y && c[2] + local[3 * j + 2] === p.z) same.push(ids[j]);
+    }
+  }
+  return same.sort((a, b) => a - b);
+}
 
 // DR3 source ids for objects named "Gaia DR3 <id>"; fetched the first time one is shown or searched for.
 let gaia = null;
@@ -346,7 +380,7 @@ function textDiv(className, text) {
 
 function fillBox(box, i, ref, suffix) {
   box.replaceChildren(...coincident(i).map((j) => {
-    const d = Math.hypot(pos[3 * j] - ref[0], pos[3 * j + 1] - ref[1], pos[3 * j + 2] - ref[2]);
+    const d = posOf(j, scratch).distanceTo(ref);
     const type = meta.types[typeCode[j]];
     const spt = meta.spt_table[sptCode[j]];
     const second = [meta.tag_table[tagCode[j]], type === "star" || spt ? "" : type.replaceAll("_", " "), spt,
@@ -361,26 +395,25 @@ function fillBox(box, i, ref, suffix) {
   }));
 }
 
-const fillLabel = () => fillBox(label, selected, pos.subarray(3 * centre, 3 * centre + 3), "away");
-fillBox(centreBox, centre, ORIGIN, "from Sol");
+const fillLabel = () => fillBox(label, selected, centrePos, "away");
 
 const projected = new THREE.Vector3();
-// Screen position of object i as a CSS translate, or null when it's behind the camera.
-function screenTranslate(i) {
-  projected.fromArray(pos, 3 * i).project(camera);
+// Screen position of absolute position p as a CSS translate, or null when it's behind the camera.
+function screenTranslate(p) {
+  projected.copy(p).project(camera);
   if (projected.z > 1) return null;
   return `translate(${(projected.x + 1) / 2 * innerWidth}px, ${(1 - projected.y) / 2 * innerHeight}px)`;
 }
 
 function placeOverlays() {
-  const at = selected >= 0 && visible(selected) ? screenTranslate(selected) : null;
+  const at = selected >= 0 && visible(selected) ? screenTranslate(posOf(selected, posA)) : null;
   mark.hidden = !at;
   if (at) mark.style.transform = at;
-  const c = visible(centre) ? screenTranslate(centre) : null;
+  const c = visible(centre) ? screenTranslate(centrePos) : null;
   crosshair.style.display = c ? "" : "none";
   if (c) crosshair.style.transform = c;
-  // Not gated on visible(): the ring has to find Sol even where it's too faint to draw.
-  const s = centre !== sol ? screenTranslate(sol) : null;
+  // Not gated on visible(): the ring has to find Sol even where it's too faint to draw or isn't loaded.
+  const s = centre !== sol ? screenTranslate(ORIGIN) : null;
   solRing.style.display = s ? "" : "none";
   if (s) solRing.style.transform = s;
 }
@@ -396,14 +429,15 @@ function pick(event) {
   // World radius wide enough for the farthest point in the volume; the angular filter does the real work.
   raycaster.params.Points.threshold = tolerance * (camera.position.length() + 100);
   const score = (h) => h.distanceToRay / h.distance;
-  const hits = raycaster.intersectObject(points)
-    .filter((h) => h.distance > 0 && score(h) <= tolerance && visible(h.index));
+  const hits = raycaster.intersectObjects(files.map((f) => f.points))
+    .map((h) => ({ ...h, id: h.object.userData.ids[h.index] }))
+    .filter((h) => h.distance > 0 && score(h) <= tolerance && visible(h.id));
   if (!hits.length) return -1;
-  const rank = (h) => [apparentMag(h.index), score(h)];
+  const rank = (h) => [apparentMag(h.id), score(h)];
   return hits.reduce((a, b) => {
     const [ma, sa] = rank(a), [mb, sb] = rank(b);
     return mb < ma || (mb === ma && sb < sa) ? b : a;
-  }).index;
+  }).id;
 }
 
 let down = null;
@@ -434,12 +468,17 @@ function viewDistance(i) {
 function goTo(i) {
   centre = i;
   selected = -1;
-  uCentre.value.fromArray(pos, 3 * i).sub(origin);
-  companionOfCentre.fill(0);
-  for (const k of companionsOf.get(i) ?? []) companionOfCentre[k] = 1;
-  geometry.attributes.companionOfCentre.needsUpdate = true;
+  posAny(i, centrePos);
+  uCentre.value.copy(centrePos).sub(origin);
+  for (const f of files) {
+    f.points.geometry.attributes.companionOfCentre.array.fill(0);
+    f.points.geometry.attributes.companionOfCentre.needsUpdate = true;
+  }
+  for (const k of companionsOf.get(i) ?? []) {
+    if (slot[k] >= 0) files[slot[k]].points.geometry.attributes.companionOfCentre.array[slotIndex[k]] = 1;
+  }
   glide = {
-    delta: new THREE.Vector3().fromArray(pos, 3 * i).sub(controls.target),
+    delta: centrePos.clone().sub(controls.target),
     r0: camera.position.distanceTo(controls.target),
     r1: viewDistance(i),
     t0: null, // starting the clock in goTo would move the camera before the first glide frame renders
@@ -458,7 +497,8 @@ const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/\u2212/g, "-").replace(/(?<![^ ])j(?=\d|$)/g, "");
 // Brightness as seen from Sol orders the results; Sol's distance of 0 puts it first.
 const solMag = Array.from({ length: N }, (_, i) =>
-  absG[i] + 5 * Math.log10(Math.hypot(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) / 10));
+  (Number.isNaN(searchG[i]) ? MISSING_ABS_G : searchG[i])
+    + 5 * Math.log10(Math.hypot(searchPos[3 * i], searchPos[3 * i + 1], searchPos[3 * i + 2]) / 10));
 // obj is what a result stands for: an object appears once, but a host and its planets are separate results.
 // Entries keep a host's row rather than its name, so building the index never needs the Gaia IDs.
 let index;
@@ -599,6 +639,93 @@ function placeScale(targetDist) {
   scaleLabel.textContent = `${+len.toPrecision(1)} ${unit}`;
 }
 
+// Files by key, with the block each covers.
+const catalogue = new Map();
+manifest.bands.forEach(({ bright, side, files: blocks }, band) => {
+  for (const [i, j, k, n] of blocks) {
+    const key = `${band}/${i}_${j}_${k}`;
+    catalogue.set(key, { key, band, bright, half: side / 2, n, centre: [side * i, side * j, side * k] });
+  }
+});
+const loaded = new Set();
+const inflight = new Set();
+const neededSince = new Map(); // key -> tick when it became needed
+let tick = 0;
+
+function addFile(key, buf, n, fileCentre) {
+  const local = new Float32Array(buf, 0, 3 * n);
+  const bpRp = new Float32Array(buf, 12 * n, n);
+  const fileG = new Float32Array(buf, 16 * n, n);
+  const ids = new Uint32Array(buf, 20 * n, n);
+  const types = new Uint8Array(buf, 24 * n, n);
+  const colors = new Float32Array(3 * n);
+  const companionOfCentre = new Float32Array(n);
+  const absGAttr = fileG.map((g) => (Number.isNaN(g) ? MISSING_ABS_G : g));
+  const fi = files.length;
+  for (let j = 0; j < n; j++) {
+    const id = ids[j];
+    slot[id] = fi;
+    slotIndex[id] = j;
+    typeCode[id] = types[j];
+    absG[id] = absGAttr[j];
+    colors.set(bpRpColor(bpRp[j]), 3 * j);
+    companionOfCentre[j] = primaryOf[id] === centre ? 1 : 0;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n), 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("absG", new THREE.BufferAttribute(absGAttr, 1));
+  geometry.setAttribute("companionOfCentre", new THREE.BufferAttribute(companionOfCentre, 1));
+  const points = new THREE.Points(geometry, material);
+  points.userData.ids = ids;
+  const file = { ids, local, centre: fileCentre, points };
+  files.push(file);
+  placeFile(file);
+  scene.add(points);
+  loaded.add(key);
+  fillTracks(fi);
+  if (slot[centre] === fi) {
+    posOf(centre, centrePos);
+    uCentre.value.copy(centrePos).sub(origin);
+  }
+  fillBox(centreBox, centre, ORIGIN, "from Sol"); // the file may hold an object at the centre's position
+}
+
+// Keys of the files the camera needs: the layer, and each band file whose block comes within the visibility
+// radius of the band's bright edge of the camera and within the view range of the centre.
+function neededFiles(cameraPos, centrePosition, mLim, viewRange) {
+  const needed = new Set(["layer"]);
+  const blockDistance = (p, c, half) => Math.hypot(
+    Math.max(Math.abs(p.x - c[0]) - half, 0), Math.max(Math.abs(p.y - c[1]) - half, 0), Math.max(Math.abs(p.z - c[2]) - half, 0));
+  for (const e of catalogue.values()) {
+    if (blockDistance(cameraPos, e.centre, e.half) <= 10 ** ((mLim - e.bright + 5) / 5)
+      && blockDistance(centrePosition, e.centre, e.half) <= viewRange) needed.add(e.key);
+  }
+  return needed;
+}
+
+// Starts fetches up to MAX_INFLIGHT: bright bands first, then the files that became needed most recently.
+function pump(needed) {
+  for (const key of neededSince.keys()) if (!needed.has(key)) neededSince.delete(key);
+  const queue = [];
+  for (const key of needed) {
+    if (loaded.has(key) || inflight.has(key)) continue;
+    if (!neededSince.has(key)) neededSince.set(key, ++tick);
+    queue.push(catalogue.get(key));
+  }
+  queue.sort((a, b) => a.band - b.band || neededSince.get(b.key) - neededSince.get(a.key));
+  for (const e of queue.slice(0, MAX_INFLIGHT - inflight.size)) {
+    neededSince.delete(e.key);
+    inflight.add(e.key);
+    fetch(`data/bands/${e.key}.bin`).then((r) => r.arrayBuffer()).then((b) => {
+      inflight.delete(e.key);
+      addFile(e.key, b, e.n, e.centre);
+    });
+  }
+}
+
+addFile("layer", layerBuf, manifest.layer, [0, 0, 0]);
+
 renderer.setAnimationLoop(() => {
   if (glide) {
     glide.t0 ??= performance.now();
@@ -613,6 +740,7 @@ renderer.setAnimationLoop(() => {
     glide.e = e;
     if (t === 1) glide = null;
   }
+  pump(neededFiles(camera.position, centrePos, settings.M_LIM, range));
   const targetDist = camera.position.distanceTo(controls.target);
   if (origin.distanceTo(controls.target) > REBASE_FACTOR * targetDist) rebase(controls.target);
   // A fixed near plane would clip the target once the camera is closer than it (minimum distance is 0.05 AU).

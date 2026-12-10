@@ -32,6 +32,13 @@
   rounded errors, which come out smaller, so about 172k rows credit `pm_src`
   to `simbad` for what are Gaia values. Either count equal-after-rounding as a
   tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
+- **Clusters chained into one system.** `group_systems` joins pairwise links
+  transitively, so co-moving cluster members that pass a wide-binary test
+  merge into one system: η Chamaeleontis comes out with 12 companions
+  (EG–EQ Cha, RECX 17, HD 75505), all η Cha cluster siblings about 1 pc
+  apart. GCNS pairs already exclude the Hyades and Coma for this reason.
+  Find which link source chains them and how many other clusters do the
+  same, then stop the chaining.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
@@ -150,6 +157,28 @@
   - Start at 100 pc: build band files from the current data and switch the
     viewer to them, checking against the viewer as it stands, before going
     bigger.
+
+- **Dust clouds.** Inside 100 pc there's almost no dust, but a 250–300 pc
+  region reaches the wall of the Local Bubble and the clouds on it: Taurus,
+  Ophiuchus and the Pipe Nebula, Corona Australis, Lupus, Chamaeleon and
+  Musca, the Coalsack (roughly 120–200 pc), and Perseus at about 300 pc.
+  3D dust maps from Gaia could draw them in place: Leike et al. 2020 (a box
+  about 740 pc across at 1–2 pc resolution) and Edenhofer et al. 2024 (to
+  about 1.25 kpc). Rendered as volume or isosurfaces, they'd show the Bubble
+  wall from inside the region, which the skybox can't. Check the cloud
+  distances against the maps before quoting them.
+- **Nebulae.** None lie inside 100 pc, but about a dozen are worth drawing in
+  a 250–300 pc region, each as a textured billboard or small volume at its
+  3D position, sized by its physical extent. Reflection nebulae: the
+  Pleiades (~136 pc), the ρ Ophiuchi complex around ρ Oph and Antares
+  (~130–170 pc), Corona Australis (NGC 6726/6727, ~150 pc), the Witch Head
+  (IC 2118, lit by Rigel, ~250–300 pc), NGC 1333 in Perseus (~300 pc).
+  Emission: ζ Ophiuchi's HII region (Sh 2-27, ~110–140 pc), the Vela
+  supernova remnant (~290 pc), the near side of the Gum Nebula (~200 pc).
+  Planetary nebulae: Sh 2-216 (~130 pc, large and faint) and the Helix
+  (NGC 7293, ~200 pc), whose central stars are likely already points.
+  Distances here are from memory; take positions and sizes from the
+  literature.
 
 ## Viewer
 
