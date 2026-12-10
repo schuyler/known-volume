@@ -15,6 +15,14 @@
 - **Duplicate ultracool objects.** UltracoolSheet rows at 20–100 pc that are a
   Kirkpatrick object under another name stay separate rows, e.g. PSO
   J243.9421+67.2075 and CWISE J161546.07+671227.4.
+- **Luhman 16 twice.** "WISE J1049-5319AB" and "Luhman 16" are the same
+  system, 6.5 ly away, as two rows.
+- **Doubled spaces in names.** Main names keep SIMBAD's padding ("Wolf  489",
+  "CD-32  5613"); `display_name` should collapse spaces as the alternate
+  names already do.
+- **"wd" label.** G 203-47 B's spectral type is the literal "wd", which
+  `readable_spt` doesn't parse, so the label shows it raw; it should read
+  "White dwarf".
 - **Gaia IDs for 14 census objects.** Thirteen brown dwarfs and an M7 star in the
   census have no Gaia ID of their own and don't adopt the one on the
   UltracoolSheet row that names them (e.g. WISEPC J004928.48+044100.1), so
@@ -30,21 +38,116 @@
 
 ## Going bigger
 
-- **200 pc volume.** Gaia DR3 has 3.6 million sources with parallax ≥ 5 mas
-  and parallax over error ≥ 5, against 542k at 100 pc (GCNS keeps about 302k
-  of those). GCNS goes only a little past 100 pc, so a bigger volume needs its
+- **Bigger volume.** Gaia DR3 has 3.6 million sources with parallax ≥ 5 mas
+  and parallax over error ≥ 5, and 8.8 million at 300 pc, against 542k at
+  100 pc (GCNS keeps about 302k of those). At GCNS's keep rate that's about
+  2.0 million objects at 200 pc and 4.9 million at 300 pc, give or take 20%.
+  Counts grow slower than r³ because the disk's density falls by e every
+  300 pc or so from the midplane, and because Gaia loses faint stars with
+  distance. GCNS goes only a little past 100 pc, so a bigger volume needs its
   own quality cuts against the spurious sources that crowd the galactic plane,
   and names from catalogue cross-matches: resolving the ~39,000 names the
-  build looks up already takes 30 to 90 minutes. Every naked-eye star (V <
-  6.5, about 8,900 in SIMBAD) could come along whatever its distance, so the
-  sky from Sol looks right.
-- **Static tiles.** Millions of stars need loading on demand. Split stars into
-  absolute-magnitude tiers, cut each tier into spatial tiles (an octree), and
-  fetch a tier's tiles only within the distance at which it can still reach
-  the limiting magnitude: d_max = 10 pc × 10^((M_LIM − M)/5). These are plain
-  files on a CDN, with no server. The names for search load separately. GitHub
-  Pages takes sites up to about 1 GB but won't serve Git LFS files from a
-  branch.
+  build looks up already takes 30 to 90 minutes.
+- **Flyable region with a bright backdrop.** The goal is a region 250–300 pc
+  around Sol that the camera can fly through, with bright stars beyond it
+  drawn but out of reach. There's no geometric limit to how far a bright
+  star shows: the most luminous (M_G −7 to −9) would reach G 12 from 60–150
+  kpc, so in practice dust sets it, at a few kpc in the plane. Gaia has 3.09
+  million stars brighter than G 12 over the whole sky, and only 563k of them
+  are within 300 pc (553k more at 300–500 pc), so a backdrop to apparent
+  magnitude 12 would outweigh the flyable volume. A backdrop limit near 8–9
+  is more like 100k stars, assuming counts roughly triple per magnitude;
+  count it properly first. The backdrop has to be bright enough from
+  anywhere the camera can go, so a star at distance D needs
+  M ≤ M_LIM + 5 − 5 log10(D − R_fly). Every naked-eye star (V < 6.5, about
+  8,900 in SIMBAD) comes along this way. G is observed, so its extinction is
+  right as seen from Sol and slightly off elsewhere in the region.
+- **Magnitude bands on their own grids.** Millions of stars need loading on
+  demand, from plain files on a CDN with no server. From a camera at
+  distance d, a star of absolute magnitude M can be drawn if
+  M ≤ M_LIM + 5 − 5 log10(d / 1 pc); the brighter the star, the farther away
+  it matters.
+  - Storing the volume cell by cell (one file per cell, or one packed file
+    of magnitude-sorted cells read by range) fails on request count: from
+    Sol every cell holds some star bright enough to draw, so it takes one
+    request per cell, 5,256 of them at 200 pc in 20 pc cells and 16,464 at
+    300 pc, most for a few hundred bytes.
+  - Instead, cut stars into bands 1.5 mag wide: each band's visibility radius
+    is twice the next fainter one's. Each band gets its own grid of cubic
+    blocks, with side the largest power-of-two multiple of 40 pc no bigger
+    than the band's visibility radius at the slider cap. Bands visible from
+    everywhere (about M ≤ 7 at 200 pc) are one file each. Everything fainter
+    than about M 12–13.5 goes in one file per 40 pc cell, fetched only near
+    the camera. A file is fetched when its block's nearest point is close
+    enough for the band's bright edge.
+  - The bands are independent, so the grids needn't nest: centre each on Sol
+    (Sol sits near the corner of most nested blocks, so this should cut the
+    initial view's requests; not yet measured), and let bright bands' grids
+    reach past the flyable region to their visibility radius, which is the
+    backdrop.
+  - Modelled from the 100 pc luminosity function with the disk's falloff,
+    ignoring Gaia's incompleteness:
+
+    | | 200 pc | 300 pc |
+    |---|---|---|
+    | Files | ~1,700 | ~4,800 |
+    | Requests from Sol, M_LIM 12 / 14 | ~85 / ~150 | ~90 / ~170 |
+    | Fetched, M_LIM 12 / 14 | 14 / 19 MB | 34 / 47 MB |
+
+    That's 1.5–2× the stars actually visible. About 90 requests is a floor:
+    some 14 bands, each touching up to 8 blocks. Narrower bands cost more
+    requests for the same bytes (0.5 mag: 250–450); blocks up to twice the
+    visibility radius bring M_LIM 14 to about 100 requests but fetch 20–60%
+    more. Over HTTP/2 at about 130 KB a request, per-request overhead is
+    under 1%. Fetch bright bands first: a few big files put a recognisable
+    sky up at once.
+  - Separate files beat one file read by byte range. A range over a
+    gzip-encoded response counts compressed bytes, so a range-read file must
+    be served uncompressed from a host with Range support, and GitHub
+    refuses files over 100 MB, which a packed file passes at 300 pc. Ranges
+    could fetch exactly a cell's prefix (about 1.2× overfetch), so files cost
+    about 1.5× the bytes, but they work on any static host with compression.
+    Rebuilt binaries bloat git history, so deploy from a force-pushed orphan
+    branch or to R2. GitHub Pages takes sites up to about 1 GB but won't
+    serve Git LFS files from a branch.
+  - One star per fixed-size record: block-relative float32 xyz, bp_rp,
+    absolute G, type and global id, about 25 bytes. uint16 positions would
+    be about 120 AU across a 40 pc block, too coarse for close binaries.
+  - File a system's members with its primary, in the primary's band and
+    block, so companions arrive with their primaries.
+  - Centre the cut on the camera, which is where apparent magnitude is
+    measured from, intersected with the view range around the centre object.
+  - Each file becomes its own `Points` object at blockCentre − origin, so
+    rebasing moves objects rather than rewriting every vertex, and positions
+    lose less to float32 rounding than the absolute positions in points.bin
+    (about 1 AU at 100 pc).
+  - The viewer indexes everything by row (primaries, planets, search,
+    picking); with lazy loading those need stable global ids, and search
+    needs its own index carrying each name's position, so a result can fly
+    there and load around it. At 200 pc the search names alone are about
+    8 MB, too much to load up front, so search needs splitting too: by
+    prefix, or eager only for SIMBAD and catalogue names.
+  - Brown dwarfs and white dwarfs are faint (mostly M_G 12–16 and beyond),
+    so a magnitude cut drops them a few pc out; the nearest brown dwarfs
+    are G 17–20, and most T and Y dwarfs have no G at all. Highlighted
+    types (see Type filters), planet hosts, and the objects with no
+    magnitude, which can't be sorted into a band, ship as a layer that's
+    always loaded: about 18k objects at 100 pc, perhaps 100k (2.5 MB) at
+    200 pc.
+  - Cap the limiting-magnitude slider at 14–15; it goes to 20 now. The cut
+    is on apparent magnitude, so close up everything nearby still loads.
+    Stars visible from Sol, before overfetch:
+
+    | M_LIM | 100 pc | 200 pc | 300 pc |
+    |---|---|---|---|
+    | 12 | 60k | 265k | 570k |
+    | 14 | 111k | 490k | 1.16M |
+    | 16 | 200k | 920k | 2.1M |
+
+    14 if 300 pc is the goal (15 strains phones there), 15 if it's 200 pc.
+  - Start at 100 pc: build band files from the current data and switch the
+    viewer to them, checking against the viewer as it stands, before going
+    bigger.
 
 ## Viewer
 
@@ -72,21 +175,37 @@
 - **Frame a companion's planets.** Double-clicking a primary frames its
   system's circles and its own planets, but not the planets of a companion,
   which can reach past the companion's circle.
+- **Apparent magnitude in the label.** Both boxes show absolute G as "Mag".
+  The centre box should say "Abs. mag." and the click label should show
+  "Mag." as the apparent magnitude seen from the centre object, the point its
+  distance is already measured from, so you can see, say, how bright Sol is
+  from α Centauri (about 0.5). Leave it off where the distance is 0.
 - **Brown dwarf label.** The label shows the readable spectral type in place
   of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
   "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
 
-- **Type filters.** A checkbox per type, so the white dwarfs and brown dwarfs
-  can be seen without 286,000 stars in the way.
+- **Remove type mode.** The colour-by-type encoding draws every point
+  regardless of magnitude, which magnitude bands can't serve. Drop it
+  and its radio buttons; stellar rendering becomes the only mode.
+- **Type filters.** Highlight brown dwarfs, white dwarfs or planetary systems
+  so they stand out from the 286,000 stars around them. Planetary systems
+  overlap with the planet host markers above. A highlighted object is drawn
+  whatever its magnitude, as the centre's companions are. Objects with no
+  magnitude, drawn at the floor brightness now, show only when their type
+  is highlighted.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
-- **Smaller meta.json.** It's 14.5 MB, mostly text that says little. Half the
-  names are "Gaia DR3 " plus a 19-digit ID (4.7 MB), and `tag` and `spt` hold
-  one entry per object although 99.7% and 77% of them are null (4.7 MB between
-  them). Sparse `{row: value}` maps for `tag` and `spt`, and Gaia IDs in binary
-  with the label built in the viewer, would bring it to about 7.2 MB of JSON
-  (1.8 MB of it the search's alternate names) plus 1.2 MB of binary IDs.
+- **Smaller meta.json.** It's 14.5 MB raw but 3.2 MB gzipped, and most of
+  what gzip leaves is real information: Gaia IDs, which make up half the
+  names (1.6 MB gzipped as "Gaia DR3 " text, 1.2 MB as uint64s that won't
+  compress), and the other names and alternate names (1.3 MB). Binary columns
+  per object (Gaia IDs as uint64 with the label built in the viewer, `spt` as
+  a uint16 code into a table of its 276 values, `primary` as int32) save only
+  about 0.5 MB on the wire, but they spare the browser parsing 14.5 MB of
+  JSON into 300k strings, and they fit the records of the magnitude bands.
+  The bigger cut is fetching Gaia IDs only when needed, for a click label or
+  a search for one, which brings the eager load to about 1.4 MB.
 
 - **Pixel ratio.** Point sizes are fixed to the screen's pixel ratio at page
   load, so moving the window to a display with a different ratio sizes them
