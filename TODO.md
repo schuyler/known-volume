@@ -61,7 +61,9 @@
   anywhere the camera can go, so a star at distance D needs
   M ≤ M_LIM + 5 − 5 log10(D − R_fly). Every naked-eye star (V < 6.5, about
   8,900 in SIMBAD) comes along this way. G is observed, so its extinction is
-  right as seen from Sol and slightly off elsewhere in the region.
+  right as seen from Sol and slightly off elsewhere in the region. At a
+  backdrop of about 100k stars, points cover every distance; the Milky
+  Way's glow behind them comes from the Skybox below.
 - **Magnitude bands on their own grids.** Millions of stars need loading on
   demand, from plain files on a CDN with no server. From a camera at
   distance d, a star of absolute magnitude M can be drawn if
@@ -151,11 +153,21 @@
 
 ## Viewer
 
-- **Skybox.** A realistic sky beyond the volume. NASA SVS's Deep Star Maps 2020
-  is public domain, equirectangular, and comes in galactic coordinates, which
-  matches the viewer's frame. One catch: it's the sky as seen from the Sun, so
-  the bright nearby stars are painted on it too, and they show up twice once
-  the camera leaves the origin.
+- **Skybox.** The Milky Way's diffuse glow behind everything: millions of
+  unresolved stars and the dust lanes, which points can't draw. A texture
+  at infinity never shifts as the camera moves, which is right for the glow
+  (mostly kpc away; the galactic centre moves a degree or two across a
+  300 pc region) and wrong for stars: one at 1 kpc should swing up to 17°
+  and brighten 0.8 mag as the camera crosses the region, 6° and 0.2 mag at
+  3 kpc. So stars stay points, the backdrop included, and the skybox
+  carries only the glow. NASA SVS's Deep Star Maps 2020 is public domain,
+  equirectangular, and in galactic coordinates, which matches the viewer's
+  frame, but it's the sky from the Sun with every star painted on, so the
+  stars would show twice. Remove them at build time: median-filter a
+  version of around 2048×1024, where a star covers a few pixels, or use a
+  star-free layer if SVS publishes one. A glow-only image compresses well,
+  likely under 1 MB as JPEG. It needs its own brightness setting against
+  the points, and the brightest stars may leave halos that need masking.
 - **Planet host markers.** Something on screen that marks planet hosts from
   afar; only the click label says so until you're close enough to see their
   orbit circles.
