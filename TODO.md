@@ -211,6 +211,14 @@
   smoothly around it until the previous centre sits in view behind it, so you
   can see where you came from. The orbit target stays on the new object.
 
+- **Glide at constant speed.** Every glide takes `GLIDE_MS` (600 ms), however
+  far it goes. Travelling at a constant speed instead would make farther
+  stars take longer to reach, so distance reads as time. It would also give
+  the loader time to fetch the band files near the destination before you
+  arrive. A cross-volume trip of 200 pc would need a speed fast enough not to
+  drag, and a hop of a few AU would be over in a frame, so it may need a floor
+  and a cap on the duration.
+
 - **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
   close to a large orbit, at the 0.05 AU minimum, the corners show.
 - **Frame a companion's planets.** Double-clicking a primary frames its
