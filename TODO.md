@@ -268,6 +268,38 @@
   members, like the other buttons. Planet circles aren't affected. This
   overlaps System links below, and mostly settles Circles around undrawn
   companions above.
+- **Planets as points, and gaps in the circles.** Planets get no point of
+  their own, only their cyan circle, and a companion sits on its grey circle
+  where it's hard to pick out.
+  - Each planet with a circle gets a point on it, at the smallest size
+    (`STAR_PX`, no glow) and the floor brightness, in the planet tint.
+    The catalogue has no orbital phase, so any spot will do. Use angle 0
+    of the unit circle, the end of `axisU`, which `fillTracks` already
+    computes. The point draws whenever its circle does (same view range
+    and 2 px minimum), not by magnitude.
+  - Planets aren't objects in the export, so their points come from the
+    host's position plus `axisU`, filled alongside the circles: one extra
+    `Points` for all 1,615, independent of the band files. Hosts are all
+    in the layer.
+  - Each circle gets a gap centred on its point, so the point stands
+    clear: a planet's gap around angle 0, and a companion's slightly
+    wider gap around the companion. A companion circle's angle 0 is
+    already the companion, since `axisU` runs from primary to companion.
+    So both kinds draw as a line strip from gap/2 to 2π − gap/2 instead
+    of a closed loop, one geometry per kind.
+  - Still to settle: whether the gap is a fixed angle (simplest, but a
+    large circle up close gets a long gap and a small one a short one)
+    or a fixed number of pixels, which the vertex shader would compute
+    per frame from the circle's size on screen. Also whether clicking a
+    planet's point selects anything; the host's label already lists its
+    planets.
+  - No-magnitude objects in the centred system: when any member of a
+    system is in the top box, all its members with no magnitude draw at
+    no less than the floor brightness. Today only the centre and, when
+    the centre is the primary, its companions get the exemption floor;
+    centred on a companion, its no-magnitude siblings and primary aren't
+    drawn. The system is the primary and its companions (`primaryOf`,
+    `companionsOf`), all filed together, so they're loaded together.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
