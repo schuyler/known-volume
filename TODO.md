@@ -57,6 +57,16 @@
   afar; only the click label says so until you're close enough to see their
   orbit circles.
 
+- **Pointer to an off-screen Sol.** The gold ring only marks Sol when it's on
+  screen. After a double-click frames a nearby system tightly, Sol is usually
+  off-screen or behind the camera (from Sirius, until you've zoomed out to
+  about 2 ly). A gold chevron at the screen edge, pointing toward Sol, would
+  show the way home.
+
+- **Look back after a glide.** After gliding to a new object, swing the camera
+  smoothly around it until the previous centre sits in view behind it, so you
+  can see where you came from. The orbit target stays on the new object.
+
 - **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
   close to a large orbit, at the 0.05 AU minimum, the corners show.
 - **Frame a companion's planets.** Double-clicking a primary frames its
