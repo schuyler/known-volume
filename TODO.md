@@ -260,6 +260,14 @@
 - **Highlight buttons on narrow screens.** On a phone the top box (top
   centre, up to 360 px wide) may overlap the highlight buttons at the top
   right. Untested; if it does, a media query could move them.
+- **Companion circles only for the centred system.** Every system's grey
+  companion circles draw all the time, wherever they're big enough to make
+  out. Only the system in the top box should get them. A fourth button,
+  "Multiple stars", beside the three highlight buttons, would bring back
+  every system's circles. Still to settle: whether it also tints the
+  members, like the other buttons. Planet circles aren't affected. This
+  overlaps System links below, and mostly settles Circles around undrawn
+  companions above.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
