@@ -167,6 +167,18 @@
   about 1.25 kpc). Rendered as volume or isosurfaces, they'd show the Bubble
   wall from inside the region, which the skybox can't. Check the cloud
   distances against the maps before quoting them.
+- **Nebulae.** None lie inside 100 pc, but about a dozen are worth drawing in
+  a 250–300 pc region, each as a textured billboard or small volume at its
+  3D position, sized by its physical extent. Reflection nebulae: the
+  Pleiades (~136 pc), the ρ Ophiuchi complex around ρ Oph and Antares
+  (~130–170 pc), Corona Australis (NGC 6726/6727, ~150 pc), the Witch Head
+  (IC 2118, lit by Rigel, ~250–300 pc), NGC 1333 in Perseus (~300 pc).
+  Emission: ζ Ophiuchi's HII region (Sh 2-27, ~110–140 pc), the Vela
+  supernova remnant (~290 pc), the near side of the Gum Nebula (~200 pc).
+  Planetary nebulae: Sh 2-216 (~130 pc, large and faint) and the Helix
+  (NGC 7293, ~200 pc), whose central stars are likely already points.
+  Distances here are from memory; take positions and sizes from the
+  literature.
 
 ## Viewer
 
