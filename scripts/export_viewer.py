@@ -1,6 +1,7 @@
 """Export the 100 pc objects to viewer/data/ for the browser viewer."""
 import json
 import re
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +56,9 @@ PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
 GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
 GAIA_DR3 = re.compile(r"^Gaia DR3 (\d+)$")
 TAGS = [None, "Variable", "Binary"]
+BAND_WIDTH = 1.5  # mag
+BASE_CELL = 40.0  # pc
+SLIDER_CAP = 15.0  # limiting magnitude that sizes the blocks
 
 
 def superscript(digits):
@@ -184,6 +188,64 @@ def system_primary(df, mags):
     return {i: int(p) for i, p in enumerate(primary) if pd.notna(p) and p != i}
 
 
+def visibility_radius(abs_mag, m_lim):
+    """Distance in pc at which an object of this absolute magnitude reaches apparent magnitude m_lim."""
+    return 10 ** ((m_lim - abs_mag + 5) / 5)
+
+
+def band_edges(bright_mags):
+    """(bright, faint) per band, anchored below the brightest magnitude; the last band, whose faint is None, is the remainder."""
+    edge = np.floor(np.min(bright_mags) / BAND_WIDTH) * BAND_WIDTH
+    edges = []
+    while visibility_radius(edge, SLIDER_CAP) >= BASE_CELL:
+        edges.append((float(edge), float(edge + BAND_WIDTH)))
+        edge += BAND_WIDTH
+    return [*edges, (float(edge), None)]
+
+
+def block_side(bright_edge):
+    """Largest BASE_CELL * 2**k, k >= 0, that does not exceed the band's visibility radius at the cap."""
+    k = np.floor(np.log2(visibility_radius(bright_edge, SLIDER_CAP) / BASE_CELL))
+    return BASE_CELL * 2 ** max(int(k), 0)
+
+
+def write_band_files(pos, bp_rp, ag, types, primary, hosts, out_dir):
+    """Split the objects into the layer and per-band block files under out_dir/bands."""
+    bands_dir = out_dir / "bands"
+    shutil.rmtree(bands_dir, ignore_errors=True)
+    bands_dir.mkdir()
+    n = len(pos)
+    filing = np.where(primary >= 0, primary, np.arange(n))
+    layer = (types != 0) | np.isnan(ag)
+    layer[list(hosts)] = True
+    layer |= layer[filing]
+
+    def write(path, ids, centre):
+        with open(path, "wb") as f:
+            f.write((pos[ids].astype(np.float64) - centre).astype("<f4").tobytes())
+            f.write(bp_rp[ids].astype("<f4").tobytes())
+            f.write(ag[ids].astype("<f4").tobytes())
+            f.write(ids.astype("<u4").tobytes())
+            f.write(types[ids].astype(np.uint8).tobytes())
+
+    ids = np.flatnonzero(layer)
+    write(bands_dir / "layer.bin", ids, 0)
+    rest = np.flatnonzero(~layer)
+    edges = band_edges(ag[filing[rest]])
+    sides = np.array([block_side(b) for b, _ in edges])
+    band = np.searchsorted([b for b, _ in edges], ag[filing[rest]], side="right") - 1
+    block = np.floor(pos[filing[rest]] / sides[band, None] + 0.5).astype(int)
+    keys, group = np.unique(np.column_stack([band, block]), axis=0, return_inverse=True)
+    manifest = [{"bright": b, "faint": f, "side": float(s), "files": []} for (b, f), s in zip(edges, sides)]
+    for g, (b, *ijk) in enumerate(keys):
+        members = rest[group.ravel() == g]
+        (bands_dir / str(b)).mkdir(exist_ok=True)
+        write(bands_dir / str(b) / ("_".join(map(str, ijk)) + ".bin"), members, sides[b] * np.array(ijk))
+        manifest[b]["files"].append([*map(int, ijk), len(members)])
+    with open(bands_dir / "manifest.json", "w") as f:
+        json.dump({"origin": [0, 0, 0], "layer": len(ids), "bands": manifest}, f)
+
+
 def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     """Row order is the object id that every file shares."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -193,11 +255,12 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     ag = abs_g(df.gmag.fillna(df.vmag), dist)
     sun = (dist == 0).to_numpy()
     bp_rp[sun], ag[sun] = SUN_BP_RP, SUN_ABS_G
+    types = df.type.map(TYPES.index).to_numpy(np.uint8)
     with open(out_dir / "points.bin", "wb") as f:
         f.write(pos.astype("<f4").tobytes())
         f.write(bp_rp.astype("<f4").tobytes())
         f.write(ag.astype("<f4").tobytes())
-        f.write(df.type.map(TYPES.index).to_numpy(np.uint8).tobytes())
+        f.write(types.tobytes())
     # DR3 names are rebuilt in the viewer from gaia.bin, which it loads only when one is shown or searched for.
     gaia = np.array([int(m[1]) if (m := GAIA_DR3.match(n)) else 0 for n in df.name], dtype="<u8")
     shown_names = [None if g else display_name(n) for n, g in zip(df.name, gaia)]
@@ -207,6 +270,7 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     primary = np.full(len(df), -1, dtype="<i4")
     for c, p in system_primary(df, ag).items():
         primary[c] = p
+    write_band_files(pos, bp_rp, ag, types, primary, planets_by_host, out_dir)
     with open(out_dir / "meta.bin", "wb") as f:
         f.write(primary.tobytes())
         f.write(np.array([spt_code[s] for s in spt], dtype="<u2").tobytes())
