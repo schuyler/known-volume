@@ -32,6 +32,13 @@
   rounded errors, which come out smaller, so about 172k rows credit `pm_src`
   to `simbad` for what are Gaia values. Either count equal-after-rounding as a
   tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
+- **Clusters chained into one system.** `group_systems` joins pairwise links
+  transitively, so co-moving cluster members that pass a wide-binary test
+  merge into one system: η Chamaeleontis comes out with 12 companions
+  (EG–EQ Cha, RECX 17, HD 75505), all η Cha cluster siblings about 1 pc
+  apart. GCNS pairs already exclude the Hyades and Coma for this reason.
+  Find which link source chains them and how many other clusters do the
+  same, then stop the chaining.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
