@@ -159,15 +159,19 @@ function bpRpColor(v) {
 
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
 
-const [buf, meta] = await Promise.all([
+const [buf, meta, metaBuf] = await Promise.all([
   fetch("data/points.bin").then((r) => r.arrayBuffer()),
   fetch("data/meta.json").then((r) => r.json()),
+  fetch("data/meta.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
 const pos = new Float32Array(buf, 0, 3 * N);
 const bpRp = new Float32Array(buf, 12 * N, N);
 const absG = new Float32Array(buf, 16 * N, N).map((g) => (Number.isNaN(g) ? MISSING_ABS_G : g));
 const typeCode = new Uint8Array(buf, 20 * N, N);
+const primary = new Int32Array(metaBuf, 0, N);
+const sptCode = new Uint16Array(metaBuf, 4 * N, N);
+const tagCode = new Uint8Array(metaBuf, 6 * N, N);
 
 // pos holds absolute positions for all JS logic. The GPU gets positions relative to a render origin (rel, with
 // the Points object moved to the origin), which rebase() keeps near the orbit target, so float32 rounding
@@ -194,7 +198,8 @@ const material = new THREE.ShaderMaterial({
 const points = new THREE.Points(geometry, material);
 scene.add(points);
 
-const companions = Object.entries(meta.primary).map(([c, p]) => [Number(c), p]);
+const companions = [];
+primary.forEach((p, c) => { if (p >= 0) companions.push([c, p]); });
 const primaryOf = new Int32Array(N).fill(-1);
 const companionsOf = new Map();
 for (const [c, p] of companions) {
@@ -307,6 +312,25 @@ line.setAttribute("y2", -cornerArc);
 const samePos = (a, b) => pos[3 * a] === pos[3 * b] && pos[3 * a + 1] === pos[3 * b + 1] && pos[3 * a + 2] === pos[3 * b + 2];
 const coincident = (i) => Array.from({ length: N }, (_, j) => j).filter((j) => samePos(i, j));
 
+// DR3 source ids for objects named "Gaia DR3 <id>"; fetched the first time one is shown or searched for.
+let gaia = null;
+let gaiaLoad = null;
+function loadGaia() {
+  gaiaLoad ??= fetch("data/gaia.bin").then((r) => r.arrayBuffer()).then((b) => {
+    gaia = new BigUint64Array(b);
+    buildIndex();
+    fillBox(centreBox, centre, ORIGIN, "from Sol");
+    if (selected >= 0) fillLabel();
+    runSearch();
+  });
+}
+function nameOf(i) {
+  if (meta.name[i] !== null) return meta.name[i];
+  if (gaia) return `Gaia DR3 ${gaia[i]}`;
+  loadGaia();
+  return "Gaia DR3 …";
+}
+
 function distText(pc) {
   const ly = pc * LY_PER_PC;
   if (ly < 0.1) return `${Math.round(ly * AU_PER_LY)} AU`;
@@ -324,12 +348,13 @@ function fillBox(box, i, ref, suffix) {
   box.replaceChildren(...coincident(i).map((j) => {
     const d = Math.hypot(pos[3 * j] - ref[0], pos[3 * j + 1] - ref[1], pos[3 * j + 2] - ref[2]);
     const type = meta.types[typeCode[j]];
-    const second = [meta.tag[j], type === "star" || meta.spt[j] ? "" : type.replaceAll("_", " "), meta.spt[j],
+    const spt = meta.spt_table[sptCode[j]];
+    const second = [meta.tag_table[tagCode[j]], type === "star" || spt ? "" : type.replaceAll("_", " "), spt,
       absG[j] < MISSING_ABS_G ? `Mag ${absG[j].toFixed(1).replace(/^-0\.0$/, "0.0")}` : "", d > 0 ? `${distText(d)} ${suffix}` : ""]
       .filter(Boolean).join(" \u00b7 ");
     const entry = document.createElement("div");
     entry.className = "entry";
-    entry.append(textDiv("name", meta.name[j]));
+    entry.append(textDiv("name", nameOf(j)));
     if (second) entry.append(textDiv("", second));
     if (meta.planets[j]) entry.append(textDiv("", `planets: ${meta.planets[j].join(", ")}`));
     return entry;
@@ -435,14 +460,24 @@ const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
 const solMag = Array.from({ length: N }, (_, i) =>
   absG[i] + 5 * Math.log10(Math.hypot(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]) / 10));
 // obj is what a result stands for: an object appears once, but a host and its planets are separate results.
-const index = meta.name.map((name, i) => ({ key: norm(name), name, i, obj: i }));
-for (const [row, names] of Object.entries(meta.alt)) {
-  for (const a of names) index.push({ key: norm(a), name: `${a} (${meta.name[row]})`, i: Number(row), obj: Number(row) });
+// Entries keep a host's row rather than its name, so building the index never needs the Gaia IDs.
+let index;
+function buildIndex() {
+  index = [];
+  for (let i = 0; i < N; i++) {
+    const name = meta.name[i] ?? (gaia && `Gaia DR3 ${gaia[i]}`);
+    if (name) index.push({ key: norm(name), label: name, i, obj: i });
+  }
+  for (const [row, names] of Object.entries(meta.alt)) {
+    for (const a of names) index.push({ key: norm(a), label: a, host: Number(row), i: Number(row), obj: Number(row) });
+  }
+  let obj = N;
+  for (const [host, names] of Object.entries(meta.planets)) {
+    for (const p of names) index.push({ key: norm(p), label: p, host: Number(host), i: Number(host), obj: obj++ });
+  }
+  index.sort((a, b) => solMag[a.i] - solMag[b.i]);
 }
-for (const [host, names] of Object.entries(meta.planets)) {
-  for (const p of names) index.push({ key: norm(p), name: `${p} (${meta.name[host]})`, i: Number(host), obj: index.length });
-}
-index.sort((a, b) => solMag[a.i] - solMag[b.i]);
+buildIndex();
 
 function search(q) {
   const buckets = [[], [], []]; // exact, prefix, substring
@@ -467,7 +502,7 @@ let highlight = 0;
 function showResults() {
   results.replaceChildren(...matches.map((entry, k) => {
     const row = document.createElement("li");
-    row.textContent = entry.name;
+    row.textContent = entry.host === undefined ? entry.label : `${entry.label} (${nameOf(entry.host)})`;
     row.classList.toggle("on", k === highlight);
     row.addEventListener("click", () => choose(entry.i));
     return row;
@@ -483,11 +518,15 @@ function choose(i) {
   goTo(i);
   searchBox.blur();
 }
-searchBox.addEventListener("input", () => {
+function runSearch() {
   const q = norm(searchBox.value);
   matches = q.length >= 2 ? search(q) : [];
   highlight = 0;
   showResults();
+}
+searchBox.addEventListener("input", () => {
+  if (/gaia|dr3|\d{4}/.test(norm(searchBox.value))) loadGaia();
+  runSearch();
 });
 searchBox.addEventListener("keydown", (e) => {
   e.stopPropagation(); // typing mustn't reach the camera's key handlers on window

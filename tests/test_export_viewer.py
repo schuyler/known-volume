@@ -41,11 +41,19 @@ def decode(out_dir):
     n = meta["count"]
     buf = (out_dir / "points.bin").read_bytes()
     assert len(buf) == 21 * n
+    mbuf = (out_dir / "meta.bin").read_bytes()
+    assert len(mbuf) == 7 * n
+    gbuf = (out_dir / "gaia.bin").read_bytes()
+    assert len(gbuf) == 8 * n
     return meta, dict(
         pos=np.frombuffer(buf, "<f4", 3 * n).reshape(n, 3),
         bp_rp=np.frombuffer(buf, "<f4", n, 12 * n),
         abs_g=np.frombuffer(buf, "<f4", n, 16 * n),
         type=np.frombuffer(buf, np.uint8, n, 20 * n),
+        primary=np.frombuffer(mbuf, "<i4", n).tolist(),
+        spt=[meta["spt_table"][c] for c in np.frombuffer(mbuf, "<u2", n, 4 * n)],
+        tag=[meta["tag_table"][c] for c in np.frombuffer(mbuf, np.uint8, n, 6 * n)],
+        gaia=np.frombuffer(gbuf, "<u8", n).tolist(),
     )
 
 
@@ -65,7 +73,7 @@ def test_roundtrip(frame, tmp_path):
     ev.write_viewer_data(df, planets, orbits, {1: ["A b"]}, out)
     meta, d = decode(out)
     assert meta["count"] == 3 and meta["name"] == ["Sol", "Alpha", "Beta"]
-    assert meta["spt"] == ["Yellow dwarf (G2)", None, "Orange dwarf (K2)"]  # Sol's comes from SUN_SPT
+    assert d["spt"] == ["Yellow dwarf (G2)", None, "Orange dwarf (K2)"]  # Sol's comes from SUN_SPT
     assert meta["orbits"] == {"1": [1.5]}
     assert meta["alt"] == {"1": ["A b"]}
     assert meta["planets"] == {"1": ["Alpha b", "Alpha c"]}
@@ -190,6 +198,22 @@ def test_catalogue_tag():
     assert ev.catalogue_tag("* tet Oct") is None
 
 
+def test_names_and_tags(tmp_path):
+    path = tmp_path / "objects.parquet"
+    pd.DataFrame([
+        row("g", "Gaia DR3 4472832130942575872"),
+        row("g2", "Gaia DR2 5853498713160606720"),
+        row("v", "V* R Dor"),
+        row("b", "** KPP 4401B"),
+    ]).to_parquet(path)
+    df, planets, orbits, _ = ev.load_objects(path)
+    ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
+    meta, d = decode(tmp_path)
+    assert meta["name"] == [None, "Gaia DR2 5853498713160606720", "R Doradus", "KPP 4401B"]
+    assert d["gaia"] == [4472832130942575872, 0, 0, 0]
+    assert d["tag"] == [None, None, "Variable", "Binary"]
+
+
 def test_system_distance():
     df = pd.DataFrame([
         row("a", "A", dist=10.0, system_id="s", parallax_error=0.5),
@@ -213,8 +237,8 @@ def test_system_primary(tmp_path):
     df, planets, orbits, _ = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
     ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
-    meta, _ = decode(tmp_path)
-    assert meta["primary"] == {"0": 2, "1": 2}
+    _, d = decode(tmp_path)
+    assert d["primary"] == [2, 2, -1, -1, -1, -1]
 
 
 def test_photometry_fallbacks(tmp_path):

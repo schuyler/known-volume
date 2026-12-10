@@ -53,6 +53,8 @@ FAMILY = {**dict.fromkeys(["WISEA", "WISEPC", "WISEPA", "WISEP", "WISEU"], "WISE
 SEXAGESIMAL = re.compile(r"^(.+?) ?J(\d{4})\d*(\.\d+)?([+-])(\d{4})\d*(\.\d+)?(.*)$")
 PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
 GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
+GAIA_DR3 = re.compile(r"^Gaia DR3 (\d+)$")
+TAGS = [None, "Variable", "Binary"]
 
 
 def superscript(digits):
@@ -183,6 +185,7 @@ def system_primary(df, mags):
 
 
 def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
+    """Row order is the object id that every file shares."""
     out_dir.mkdir(parents=True, exist_ok=True)
     dist = system_distance(df)
     pos = galactic_xyz(df.ra, df.dec, dist)
@@ -195,16 +198,29 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
         f.write(bp_rp.astype("<f4").tobytes())
         f.write(ag.astype("<f4").tobytes())
         f.write(df.type.map(TYPES.index).to_numpy(np.uint8).tobytes())
+    # DR3 names are rebuilt in the viewer from gaia.bin, which it loads only when one is shown or searched for.
+    gaia = np.array([int(m[1]) if (m := GAIA_DR3.match(n)) else 0 for n in df.name], dtype="<u8")
+    shown_names = [None if g else display_name(n) for n, g in zip(df.name, gaia)]
+    spt = [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)]
+    spt_table = [None, *sorted({s for s in spt if s})]
+    spt_code = {s: k for k, s in enumerate(spt_table)}
+    primary = np.full(len(df), -1, dtype="<i4")
+    for c, p in system_primary(df, ag).items():
+        primary[c] = p
+    with open(out_dir / "meta.bin", "wb") as f:
+        f.write(primary.tobytes())
+        f.write(np.array([spt_code[s] for s in spt], dtype="<u2").tobytes())
+        f.write(np.array([TAGS.index(catalogue_tag(n)) for n in df.name], dtype="u1").tobytes())
+    (out_dir / "gaia.bin").write_bytes(gaia.tobytes())
     meta = {
         "count": len(df),
         "types": TYPES,
-        "name": [display_name(n) for n in df.name],
-        "tag": [catalogue_tag(n) for n in df.name],
-        "spt": [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)],
+        "name": shown_names,
+        "spt_table": spt_table,
+        "tag_table": TAGS,
         "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
         "orbits": {str(i): a for i, a in orbits_by_host.items()},
         "alt": {str(i): names for i, names in alt_names.items()},
-        "primary": {str(i): p for i, p in system_primary(df, ag).items()},
     }
     with open(out_dir / "meta.json", "w") as f:
         json.dump(meta, f, allow_nan=False)

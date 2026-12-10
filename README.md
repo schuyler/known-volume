@@ -48,8 +48,10 @@ uv run python -m http.server -d viewer
 ```
 
 Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
-and its `_members` table and writes about 21 MB to `viewer/data/`, so rerun it
-after a build. The page
+and its `_members` table and writes about 16 MB to `viewer/data/`, so rerun it
+after a build. The page loads all of it at startup except `gaia.bin`, the
+2.4 MB of Gaia DR3 source IDs, which it fetches the first time it shows or
+searches for an object whose name is one. The page
 pulls three.js from jsDelivr, so it needs an internet connection.
 
 It draws every star, brown dwarf and white dwarf out to 100 pc, about 305,000
