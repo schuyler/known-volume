@@ -459,3 +459,10 @@ def test_exceptions_categories():
                                "planet_substellar_unmerged", "primary_link_unresolved",
                                "pair_entry_unresolved"}
     assert e[e.category == "own_key_fallback"].src_row.tolist() == ["4"]
+
+
+def test_derive_type_simbad_candidates():
+    rows = pd.DataFrame({"_otype": ["WD?", "BD?"], "_gcns_hint": None, "spt": None, "spt_src": None,
+                         "_planet_flag": False, "_planet_src": None, "_reyle_hint": None, "_wdprob": np.nan})
+    out = merge.derive_type(rows)
+    assert out[["type", "type_src"]].values.tolist() == [["white_dwarf", "simbad"], ["star", "default"]]

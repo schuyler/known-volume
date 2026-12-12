@@ -511,8 +511,8 @@ def derive_type(objects):
             t, s = hint[r["_reyle_hint"]], "reyle"
         elif isinstance(spt, str) and spt.strip():
             t, s = _spt_type(spt.strip()), r["spt_src"]
-        elif otype == "WD*" or ghint == "WD*":
-            t, s = "white_dwarf", "simbad" if otype == "WD*" else "gcns_missing"
+        elif otype in ("WD*", "WD?") or ghint == "WD*":
+            t, s = "white_dwarf", "simbad" if otype in ("WD*", "WD?") else "gcns_missing"
         elif otype == "BD*" or ghint == "BD*":
             t, s = "brown_dwarf", "simbad" if otype == "BD*" else "gcns_missing"
         elif r["_wdprob"] >= 0.5:

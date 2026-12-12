@@ -18,8 +18,8 @@ uv run python scripts/build_volume.py
 
 That writes four files to `db/`:
 
-- `known_volume_200pc.parquet`: the objects, 2.1 million rows (2,046,728
-  stars, 59,644 white dwarfs, 2,426 planets and 1,610 brown dwarfs), 285 MB
+- `known_volume_200pc.parquet`: the objects, 2.1 million rows (2,018,850
+  stars, 87,522 white dwarfs, 2,426 planets and 1,610 brown dwarfs), 285 MB
 - `known_volume_200pc_members.parquet`: every source row considered, which
   object it ended up in, and why it was dropped if it was
 - `known_volume_200pc_exceptions.parquet`: catalogue conflicts the build
@@ -420,10 +420,11 @@ UltracoolSheet and one from Kirkpatrick.
     nearly all Gaia values (check `pm_ref`). About 30% credit `rv_src` to `simbad`; about 70% of
     those are Gaia RVs and the rest are other surveys' measurements, which
     `rv_ref` names.
-  - SIMBAD white dwarf and brown dwarf *candidates* without a spectral type
-    are typed `star` (27,933, nearly all Gaia white dwarf candidates beyond
-    100 pc, where no catalogue rule types them; 95 inside 100 pc), and L0–L2
-    count as brown dwarfs.
+  - SIMBAD brown dwarf *candidates* (`BD?`) without a spectral type are
+    typed `star` (55, 30 of them inside 100 pc): their median absolute G is
+    two magnitudes brighter than that of SIMBAD's confirmed brown dwarfs, so
+    the candidacy looks weak. SIMBAD's white dwarf candidates (`WD?`) count as white
+    dwarfs. L0–L2 count as brown dwarfs.
   - 14 census objects with no Gaia ID of their own (13 brown dwarfs and an
     M7 star) don't pick one up from the UltracoolSheet row that names them.
 
