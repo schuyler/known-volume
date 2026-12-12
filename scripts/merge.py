@@ -22,6 +22,9 @@ SPT_RANK = {"reyle": 0, "kirk": 1, "ucs": 2, "simbad": 3}
 VMAG_RANK = {"reyle": 0, "simbad": 1}
 CENSUS = ("reyle:", "kirk:")
 ZONE_RADIUS = 120.0  # arcsec: measured duplicates lie within 62" of the row they repeat, real omissions 236"+ from any row
+R_PC = 200
+MIN_PLX = 1000 / R_PC
+BAND_MAX_PLX = 10  # the Gaia band stops here; GCNS decides inside 100 pc
 HIP2007_REF = "2007A&A...474..653V"
 
 SRC_COLS = {
@@ -58,6 +61,19 @@ def component_of(name):
     tok = name.split()[-1] if name and name.split() else ""
     m = re.fullmatch(r"([A-Z]{1,3}[a-z]?)", tok) or re.fullmatch(r".*\d([A-Z]{1,3}[a-z]?)", tok)
     return m.group(1) if m else None
+
+
+def name_base(name):
+    """The name without its trailing component suffix (as component_of reads it)."""
+    comp = component_of(name)
+    if comp is None:
+        return name
+    tok = name.split()[-1]
+    return name[: len(name) - len(comp)] if tok != comp else name[: len(name) - len(tok)].rstrip()
+
+
+def same_system_name(a, b):
+    return a != b and name_base(a) == name_base(b)
 
 
 def _norm(s):
@@ -173,6 +189,7 @@ def census_objects(contribs, resolved):
         if c.at[i, "src"] != "gcns" and pd.notna(plx) and plx >= 50:
             cands.append(i)
     others = c.drop(index=cands)
+    others = others[~(others.parallax < BAND_MAX_PLX)]  # a duplicate of a plx >= 50 object isn't 5x farther
     for i in cands:
         if (c.at[i, "src"] == "hip2007" or c.at[i, "parallax_ref"] == HIP2007_REF
                 or _within(c.at[i, "ra"], c.at[i, "dec"], others.ra, others.dec, ZONE_RADIUS)):
@@ -514,8 +531,8 @@ def include(objects):
     plx = objects["parallax"]
     reason = pd.Series(None, index=objects.index, dtype=object)
     reason[d.isna()] = "no_distance"
-    beyond = d.notna() & ~((plx >= 10) | (plx.isna() & (d <= 100)))
-    reason[beyond] = "beyond_100pc"
+    beyond = d.notna() & ~((plx >= MIN_PLX) | (plx.isna() & (d <= R_PC)))
+    reason[beyond] = "beyond_200pc"
     reason[objects["_has_gcns"].astype(bool)] = None
     drop = reason.notna()
     return objects[~drop].copy(), pd.DataFrame(
@@ -642,16 +659,18 @@ def fill_orbits(objects):
         M, tm = o.at[i, "_st_mass"], o.at[i, "_tranmid"]
         if pd.isna(P) and pd.isna(a):
             continue
+        k3 = "kepler3" if pd.notna(M) else "kepler3_assumed_mass"
+        M = M if pd.notna(M) else 1.0
 
         def put(k, v, s):
             o.at[i, f"orb_{k}"], o.at[i, f"orb_{k}_src"] = v, s
 
         if pd.isna(a):
             a = (M * (P / 365.25) ** 2) ** (1 / 3)
-            put("a_au", a, "kepler3")
+            put("a_au", a, k3)
         if pd.isna(P):
             P = np.sqrt(a ** 3 / M) * 365.25
-            put("period_d", P, "kepler3")
+            put("period_d", P, k3)
         if pd.isna(e):
             e = 0.0
             put("e", e, "assumed_circular")
@@ -727,10 +746,13 @@ def system_pairs(contribs, objects, gcns_pairs, elbadry, links, children_pairs):
         pairs += [(ids[0], x) for x in ids[1:]]
     gp = gcns_pairs[(gcns_pairs.bound == 1) & (gcns_pairs.Hyades == 0) & (gcns_pairs.Coma == 0)]
     eb = elbadry[elbadry.R < 0.1]
+    name = dict(zip(objects.object_id, objects.name))
+    cand = [(s1, s2, bin_ == 1 or sep < 10_000) for s1, s2, bin_, sep in zip(gp.SourceID1, gp.SourceID2, gp.binary, gp.projSep)]
+    cand += [(s1, s2, True) for s1, s2 in zip(eb.Source1, eb.Source2)]
     wide = []
-    for s1, s2 in list(zip(gp.SourceID1, gp.SourceID2)) + list(zip(eb.Source1, eb.Source2)):
+    for s1, s2, keep in cand:
         a, b = ident.get(f"gaia:{int(s1)}"), ident.get(f"gaia:{int(s2)}")
-        if a and b:
+        if a and b and (keep or same_system_name(name[a], name[b])):
             wide.append((a, b))
     wide = pd.DataFrame(wide, columns=["a", "b"])
     pairs += list(wide[~_too_far_apart(wide, objects)].itertuples(index=False, name=None))
@@ -799,7 +821,7 @@ def exceptions(contribs, planet_notes, links, kept):
     take((c.src == "kirk") & (c.drop_reason == "census_zone"), "kirk_zone_unmatched",
          "Kirk leaf plx >= 100 within 120\" of a Reyle row")
     take((c.src == "reyle") & (c.parallax < 100), "reyle_outside_10pc", "Reyle plx < 100")
-    # rows added after assign_keys (gaia_dr3) carry NaN here, which must not count
+    # gaia_dr3 rows fetched by id join after assign_keys and carry NaN here, which must not count
     take(c.collision.eq(True), "same_source_collision", "guard (c) fired")
     take(c.fallback.eq(True), "own_key_fallback", "keyed by source name")
     return pd.concat(parts, ignore_index=True)[EXC_COLS]

@@ -171,13 +171,15 @@ def test_group_systems_joins_listed_components_and_planets():
     assert g.system_id.to_dict() == {"a": "a", "b": "a", "p": "a", "c": "c"}
 
 
-def _pairs(plx_b, err=0.1):
+def _pairs(plx_b, err=0.1, binary=1, sep=100.0, names=("a", "b")):
     """a (plx 10) and b (plx_b) linked by a GCNS pair and, separately, by an El-Badry pair."""
-    objects = pd.DataFrame({"object_id": ["a", "b"], "gaia_dr3_id": [1, 2], "hip": [pd.NA] * 2,
+    objects = pd.DataFrame({"object_id": ["a", "b"], "name": list(names), "gaia_dr3_id": [1, 2], "hip": [pd.NA] * 2,
                             "simbad_main_id": [None] * 2, "parallax": [10.0, plx_b], "parallax_error": [err] * 2})
     objects = pd.concat([objects, pd.DataFrame([merge.sun_row()])], ignore_index=True)  # as build_volume does
-    gcns = pd.DataFrame({"SourceID1": [1], "SourceID2": [2], "bound": [1], "Hyades": [0], "Coma": [0]})
-    none = pd.DataFrame({"SourceID1": [], "SourceID2": [], "bound": [], "Hyades": [], "Coma": []})
+    gcns = pd.DataFrame({"SourceID1": [1], "SourceID2": [2], "bound": [1], "Hyades": [0], "Coma": [0],
+                         "binary": [binary], "projSep": [sep]})
+    none = pd.DataFrame({"SourceID1": [], "SourceID2": [], "bound": [], "Hyades": [], "Coma": [],
+                         "binary": [], "projSep": []})
     eb = pd.DataFrame({"Source1": [1], "Source2": [2], "R": [0.01]})
     no_eb = pd.DataFrame({"Source1": [], "Source2": [], "R": []})
     contribs = pd.DataFrame({"object_id": [], "sys_key": []})
@@ -202,6 +204,33 @@ def test_system_pairs_keeps_pair_over_1_pc_but_under_sigma():
         assert len(p) == 1
 
 
+# R3
+def test_same_system_name():
+    assert merge.same_system_name("HD 1234", "HD 1234 B")  # the primary needn't carry "A"
+    assert merge.same_system_name("HD 1234 A", "HD 1234 B")
+    assert merge.same_system_name("LP 123-45A", "LP 123-45B")  # glued suffix
+    assert merge.same_system_name("LP 123-45", "LP 123-45B")
+    assert not merge.same_system_name("HD 1234", "HD 1235")
+    assert not merge.same_system_name("Gaia DR3 1", "Gaia DR3 2")
+    assert not merge.same_system_name("HD 1234 B", "HD 1234 B")
+
+
+def test_gcns_pair_filter_keeps_binary_0_pair_under_10000_au_and_drops_one_over_it():
+    names = ("Gaia DR3 1", "Gaia DR3 2")
+    assert len(_pairs(10.0, binary=0, sep=9_999.0, names=names)[0]) == 1
+    assert len(_pairs(10.0, binary=0, sep=10_001.0, names=names)[0]) == 0
+    assert len(_pairs(10.0, binary=0, sep=10_001.0, names=("HD 1234", "HD 1234 B"))[0]) == 1
+
+
+def test_include_at_200_pc_boundary():
+    o = pd.DataFrame({"object_id": ["in", "out", "est_in", "est_out"], "_has_gcns": False,
+                      "parallax": [merge.MIN_PLX, merge.MIN_PLX - 0.01, np.nan, np.nan],
+                      "distance_pc": [200.0, 200.01, 200.0, 200.01]})
+    kept, dropped = merge.include(o)
+    assert kept.object_id.tolist() == ["in", "est_in"]
+    assert dict(zip(dropped.object_id, dropped.drop_reason)) == {"out": "beyond_200pc", "est_out": "beyond_200pc"}
+
+
 # R16
 def test_fill_orbits_leaves_no_null_element():
     o = pd.DataFrame({"_pl_name": ["P1", "P2", "P3", None], "_st_mass": [1.0, 1.0, 1.0, np.nan],
@@ -222,6 +251,19 @@ def test_fill_orbits_leaves_no_null_element():
     assert f.at[1, "orb_i_deg_src"] == "transit" and f.at[1, "orb_period_d_src"] == "kepler3"
     assert f.orb_period_d.isna()[2] and f.orb_a_au.isna()[2]
     assert merge.fill_orbits(o).orb_node_deg.tolist()[:2] == f.orb_node_deg.tolist()[:2]
+
+
+def test_fill_orbits_assumes_solar_mass_without_host_mass():
+    o = pd.DataFrame({"_pl_name": ["P1"], "_st_mass": [np.nan], "_tranmid": [np.nan],
+                      "orb_period_d": [np.nan], "orb_a_au": [1.0]})
+    for e in merge.ELEMENTS:
+        for suf in ("", "_src", "_ref"):
+            if f"orb_{e}{suf}" not in o:
+                o[f"orb_{e}{suf}"] = np.nan if suf == "" else None
+    o.loc[0, "orb_a_au_src"] = "nasa"
+    f = merge.fill_orbits(o)
+    assert abs(f.at[0, "orb_period_d"] - 365.25) < 1e-6
+    assert f.at[0, "orb_period_d_src"] == "kepler3_assumed_mass"
 
 
 # R19

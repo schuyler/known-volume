@@ -1,7 +1,7 @@
 # known-volume
 
 It builds a database of the known stars, brown dwarfs, white dwarfs and
-exoplanets within 100 parsecs of the Sun, one row per object.
+exoplanets within 200 parsecs of the Sun, one row per object.
 
 The point is exploring and visualizing the local neighbourhood, not doing
 population statistics. Every measured value records the catalogue it came
@@ -18,25 +18,40 @@ uv run python scripts/build_volume.py
 
 That writes four files to `db/`:
 
-- `known_volume_100pc.parquet`: the objects, ~335k rows
-- `known_volume_100pc_members.parquet`: every source row considered, which
+- `known_volume_200pc.parquet`: the objects, 2.1 million rows (2,046,728
+  stars, 59,644 white dwarfs, 2,426 planets and 1,610 brown dwarfs), 285 MB
+- `known_volume_200pc_members.parquet`: every source row considered, which
   object it ended up in, and why it was dropped if it was
-- `known_volume_100pc_exceptions.parquet`: catalogue conflicts the build
+- `known_volume_200pc_exceptions.parquet`: catalogue conflicts the build
   couldn't settle on its own, for a human to look at
-- `known_volume_100pc.duckdb`: the same three tables as `objects`,
-  `members` and `exceptions`
+- `known_volume_200pc.duckdb`: the same three tables as `objects`,
+  `members` and `exceptions`, 737 MB
 
 ```
-uv run python -c "import duckdb; print(duckdb.connect('db/known_volume_100pc.duckdb').sql(
+uv run python -c "import duckdb; print(duckdb.connect('db/known_volume_200pc.duckdb').sql(
     'select name, type, distance_pc, spt from objects order by distance_pc limit 5'))"
 ```
 
 (The `duckdb` CLI works too if you have one installed, as long as its version
 matches the Python package's.)
 
-Raw catalogue downloads, including the bulk SIMBAD table, are cached under
-`data/raw/`. Delete a file there to refetch it. The SIMBAD name lookups,
-record and hierarchy queries, and the Gaia by-ID query run on every build.
+Raw catalogue downloads are cached under `data/raw/`; delete a file there to
+refetch it. That covers the bulk SIMBAD table, and also the SIMBAD name
+lookups and the Gaia by-ID query, whose file names end in a hash of what they
+asked for, so a build whose inputs change fetches them afresh (and leaves the
+old file behind for you to delete). Only SIMBAD's hierarchy query runs on
+every build. With everything cached, a rebuild takes about 20 minutes and
+sends nothing to GAVO or the Gaia archive.
+
+The Gaia rows beyond 100 pc (see How it works) come from the
+[GAVO Data Center](https://dc.g-vo.org/)'s TAP service in five parallax bins,
+cached as `data/raw/gaia_band_<lo>_<hi>.parquet`. Fetching them is most of a
+cold build. On a quiet night it took about an hour and a half, but GAVO runs
+jobs in a queue shared with everyone else, and one bin once sat there for over
+five hours. The build checks each job every 10 minutes and prints the job's
+URL when it submits it, so if the build dies while a job is still queued or
+running, you can fetch the result by hand once it's done and save it as that
+bin's file rather than go to the back of the queue again.
 
 ## Viewer
 
@@ -47,10 +62,10 @@ uv run python scripts/export_viewer.py
 uv run python -m http.server -d viewer
 ```
 
-Then open http://localhost:8000. The export reads `db/known_volume_100pc.parquet`
-and its `_members` table and writes about 20 MB to `viewer/data/`, so rerun it
-after a build. At startup the page loads `meta.json`, `meta.bin`,
-`search.bin`, and from `bands/` the manifest and
+Then open http://localhost:8000. The export reads `db/known_volume_200pc.parquet`
+and its `_members` table, keeps the objects within 100 pc, and writes about
+20 MB to `viewer/data/`, so rerun it after a build. At startup the page loads
+`meta.json`, `meta.bin`, `search.bin`, and from `bands/` the manifest and
 `layer.bin`. It fetches the rest of `bands/` as the camera needs it, and
 `gaia.bin`, the 2.4 MB of Gaia DR3 source IDs, the first time it shows an
 object whose name is one or a search contains "gaia". The page pulls three.js
@@ -270,6 +285,8 @@ element, it gets filled in and the element's `orb_*_src` column says how:
 
 - `nasa`: measured, with the NASA reference link in `orb_*_ref`
 - `kepler3`: period or semi-major axis from Kepler's third law
+- `kepler3_assumed_mass`: the same, with a 1 M☉ host because NASA gives no
+  stellar mass, so a lighter host's true period is longer
 - `transit`: inclination 90°, or time of periastron from the transit time
 - `assumed_circular`: e = 0, and ω = 90° when e = 0
 - `assumed_random`: a draw seeded by the planet's name. Don't mistake one of
@@ -287,19 +304,23 @@ The Sun is a row too, at distance zero.
 | `kirk`, `kirk_photdist` | The 20 parsec census (Kirkpatrick et al. 2024, ApJS 271, 55), J/ApJS/271/55 |
 | `ucs` | The UltracoolSheet v2.1.0 (Best et al.), Zenodo record 15802304 |
 | `hip2007` | Hipparcos new reduction (van Leeuwen 2007, A&A 474, 653), I/311 |
-| `gaia_dr3` | Gaia DR3 (Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1) |
+| `gaia_dr3` | Gaia DR3 (Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1): by ID from the Gaia archive, and beyond 100 pc from the GAVO Data Center's `gaia.dr3lite` |
 | `nasa` | NASA Exoplanet Archive, Planetary Systems Composite Parameters |
 | `simbad` | SIMBAD (Wenger et al. 2000, A&AS 143, 9) |
 
 El-Badry, Rix & Heintz (2021, MNRAS 506, 2269) supply wide-binary pairs for
-grouping systems, and nothing else. The key `sun` marks the Sun's hand-written
-values. A `type_src` of `default` means no rule fired and the object was called
-a star, which is the case for most of the GCNS.
+grouping systems, and nothing else. Rybizki et al. (2022, MNRAS 510, 2597, "A
+classifier for spurious astrometric solutions in Gaia EDR3") supply the
+`fidelity_v2` score that decides which Gaia sources beyond 100 pc get in,
+from GAVO's `gedr3spur.main`; the score stays in the raw cache, not the
+database. The key `sun` marks the Sun's hand-written values. A `type_src` of
+`default` means no rule fired and the object was called a star, which is the
+case for most of the GCNS and the Gaia rows beyond it.
 
 ## How it works
 
-The GCNS is the backbone. Inside 10 pc the Reylé census rows *are* the
-objects, and inside 20 pc the Kirkpatrick census rows are. Other catalogues
+Inside 100 pc the GCNS is the backbone. Inside 10 pc the Reylé census rows
+*are* the objects, and inside 20 pc the Kirkpatrick census rows are. Other catalogues
 attach to those by Gaia ID or HIP number (UltracoolSheet rows and Kirkpatrick
 leaves also by name, ignoring whitespace, and Hipparcos stars
 through SIMBAD's Gaia ID), never by position. Position decides only what
@@ -309,9 +330,12 @@ GCNS-missing or Hipparcos row whose only parallax is from Hipparcos is
 dropped, because most of those turn out to be bad solutions. Otherwise the
 row is dropped as a duplicate if any other row
 lies within 2′ of it (for a Kirkpatrick leaf, any Reylé row), and kept if
-not. On the current catalogues 2′ sits in a wide empty band: every row
-dropped this way is within about 75″ of a row it was tested against, and
-every row kept is at least 236″ from all of them. A non-census row left
+not. Rows with a parallax under 10 mas don't count here: a duplicate of
+something inside 20 pc isn't measured five times farther away, and the
+1.8 million Gaia stars beyond 100 pc would otherwise land within 2′ of a
+real nearby object every so often. On the current catalogues 2′ sits in a
+wide empty band: every row dropped this way is within about 75″ of a row it
+was tested against, and every row kept is at least 236″ from all of them. A non-census row left
 unattached gets an identity from its Gaia ID, or failing that from resolving
 its name through
 SIMBAD, or failing that from its own catalogue name (`ucs:...`,
@@ -320,14 +344,38 @@ separate rows. Systems come from groupings the catalogues publish, including the
 El-Badry wide-binary pairs; nothing infers co-motion. Those wide pairs are
 statistical matches, though, and a few of them put stars well apart along the
 line of sight, so a wide pair is dropped when its two parallaxes differ by more
-than 5σ *and* by more than 1 pc in distance. That cuts about 330 of 37,700
+than 5σ *and* by more than 1 pc in distance. That cuts about 890 of 128,000
 links. Without it HD 83096, for one, picks up a pair 2.4 ly away on the sky and
 1.6 pc nearer. Systems a catalogue declares outright keep all their members,
 since a disagreeing parallax there is more likely a bad one.
 
-Every GCNS member is included, and the GCNS goes out a bit past 100 pc, so about
-29,000 rows have `distance_pc` over 100. Filter on it if you want a clean
-sphere.
+The GCNS pairs have a catch of their own. Bound pairs it flags as part of a
+multiple, rather than as a binary, include co-moving cluster members, and
+those chain: η Chamaeleontis would come out with 12 of its cluster siblings
+as companions. So a multiple-flagged GCNS pair is kept only if it's closer
+than 10,000 au on the sky or its two names differ only by a component suffix
+("HD 1234" and "HD 1234 B"). That breaks up η Cha and drops 86 other wide
+links inside 100 pc.
+
+Beyond 100 pc, out to 200, the backbone is Gaia DR3 itself: every source with
+a parallax of 5 to 10 mas, parallax over error at least 5, and `fidelity_v2`
+over 0.5. Gaia's catalogue at those distances carries a lot of spurious
+astrometric solutions, most of all toward the galactic plane, and
+`fidelity_v2` is Rybizki et al.'s classifier score for telling them from real
+stars. A source that's a GCNS member is left out of these rows, so GCNS
+members keep only GCNS values. The other catalogues (Hipparcos, the
+UltracoolSheet, El-Badry's pairs, NASA's planets) come in out to 200 pc as
+well, and SIMBAD records come from its bulk Gaia DR3 ID join down to 5 mas.
+All told, 483,069 objects carry a SIMBAD name other than a Gaia designation. The
+bulk records also carry most `HIP n` names, so those don't need a lookup of
+their own.
+
+Everything in `objects` lies within 200 pc. The 100 pc sphere is
+`distance_pc <= 100`: 306,086 objects. The GCNS goes a bit past 100 pc,
+since it selects on a distance estimate rather than on parallax, so 29,046 of
+the 1,804,322 objects beyond 100 pc take their distance from a GCNS member;
+1,774,102 take it from Gaia DR3, and the rest from Hipparcos, the
+UltracoolSheet and one from Kirkpatrick.
 
 ## Notes
 
@@ -335,37 +383,42 @@ sphere.
   `simbad.cfa.harvard.edu`), because CDS itself is unreachable from the
   network this runs on. The hostnames are constants in `scripts/sources.py` and
   `scripts/simbad.py`.
-- **A build is slow.** Most of the time goes to resolving ~39,000 names through
-  SIMBAD in 100-name scripts, which takes 30 to 90 minutes depending on how the
-  server feels that day. SIMBAD at CfA throws the occasional 503; the build
-  retries.
+- **A cold build is slow.** The GAVO fetch takes hours (see Usage). After
+  that, resolving about 26,000 names through SIMBAD in 100-name scripts took
+  14 minutes, though that depends on how the server feels that day. SIMBAD at
+  CfA throws the occasional 503; the build retries.
 - **The exceptions file is meant to be read.** It lists Kirkpatrick leaves
   inside 10 pc dropped for lying within 2′ of a Reylé row (nearly all are
   Reylé objects under other identifiers), GCNS stars inside 20 pc that match no
-  census row, NASA planets whose host wasn't found, and so on. About 4,850 of
-  the ~5,300 rows are `host_not_found` planets, nearly all because the host
-  lies beyond 100 pc, but a handful are nearby (nu Oct A b at 21 pc, for
-  one); their distances (`sy_dist`) are in the NASA archive.
+  census row, NASA planets whose host wasn't found, and so on. 4,068 of the
+  4,726 rows are `host_not_found` planets, nearly all because the host lies
+  beyond 200 pc, but a handful are nearby (nu Oct A b at 21 pc, for one); their distances (`sy_dist`) are in the NASA archive.
 - **Known gaps:**
   - Positions mix epochs.
   - Inside 20 pc, an object missing from both censuses and from GCNS is left
-    out if it lies within 2′ of any other row or its only parallax is from
-    Hipparcos. Everything else is kept, including one doubtful star, RGO
-    7809, on a 1986 parallax.
+    out if it lies within 2′ of any other row inside 100 pc or its only
+    parallax is from Hipparcos. Everything else is kept, including one
+    doubtful star, RGO 7809, on a 1986 parallax.
   - A row dropped as a duplicate takes its measurements with it, even when
     its parallax is the most precise one going (GJ 229 B, for one).
   - A Kirkpatrick component inside 10 pc that Reylé lists only under its
     sibling's or its system's row is dropped as a duplicate, which loses
     2MASSW J0036159+182110 B, L 403-31 B and one of 2MASS J0939-2448 AB.
   - Some ultracool objects and planets appear twice under different names.
+  - Beyond 100 pc, an object known only by a SIMBAD, UltracoolSheet or
+    Hipparcos name, whose SIMBAD record has no single Gaia DR3 ID, can be the
+    same star as one of the Gaia rows, and nothing catches it. Of the 1,111
+    such objects, 284 lie within 2′ of a Gaia row beyond 100 pc.
   - SIMBAD quotes Gaia's proper motions and RVs with rounded errors, which
-    often come out smaller than the errors taken from Gaia directly. So about
-    half the rows credit `pm_src` to `simbad`, and those are nearly all Gaia
-    values (check `pm_ref`). About 30% credit `rv_src` to `simbad`; about 70% of
+    often come out smaller than the errors taken from Gaia directly. So inside
+    100 pc about half the rows credit `pm_src` to `simbad`, and those are
+    nearly all Gaia values (check `pm_ref`). About 30% credit `rv_src` to `simbad`; about 70% of
     those are Gaia RVs and the rest are other surveys' measurements, which
     `rv_ref` names.
   - SIMBAD white dwarf and brown dwarf *candidates* without a spectral type
-    are typed `star` (about 190), and L0–L2 count as brown dwarfs.
+    are typed `star` (27,933, nearly all Gaia white dwarf candidates beyond
+    100 pc, where no catalogue rule types them; 95 inside 100 pc), and L0–L2
+    count as brown dwarfs.
   - 14 census objects with no Gaia ID of their own (13 brown dwarfs and an
     M7 star) don't pick one up from the UltracoolSheet row that names them.
 

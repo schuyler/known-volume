@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the database of known objects within 100 pc. Usage: uv run python scripts/build_volume.py"""
+"""Build the database of known objects within 200 pc. Usage: uv run python scripts/build_volume.py"""
 import time
 
 import duckdb
@@ -9,7 +9,7 @@ import merge
 import simbad
 import sources
 
-OUT = "db/known_volume_100pc"
+OUT = "db/known_volume_200pc"
 
 
 def log(msg):
@@ -27,9 +27,14 @@ def main():
     log("fetching")
     nasa = sources.fetch_nasa()
     gcns_pairs, elbadry = sources.fetch_gcns_pairs(), sources.fetch_elbadry()
-    bulk = sources.cached("simbad", simbad.gaia_records)
+    bulk = sources.cached("simbad_5mas", simbad.gaia_records)
+    gcns = sources.normalize_gcns(sources.fetch_gcns())
+    band = sources.fetch_gaia_band()
+    band = sources.normalize_gaia_dr3(band.assign(bp_rp=band.phot_bp_mean_mag - band.phot_rp_mean_mag))
+    band = band[~band.own_gaia_id.isin(set(gcns.own_gaia_id))]  # GCNS alone decides its members
     contribs = pd.concat([
-        sources.normalize_gcns(sources.fetch_gcns()),
+        gcns,
+        band,
         sources.normalize_gcns_missing(sources.fetch_gcns_missing()),
         sources.normalize_reyle(sources.fetch_reyle()),
         sources.normalize_kirk(sources.fetch_kirk(), sources.fetch_kirk_photdist()),
@@ -38,7 +43,13 @@ def main():
     ], ignore_index=True)
 
     log("resolving names in SIMBAD")
-    resolved = simbad.resolve_names(lookup_names(contribs, nasa))
+    names = lookup_names(contribs, nasa)
+    bulk_hip = bulk.dropna(subset=["hip"]).assign(name=lambda b: "HIP " + b.hip.astype(str))
+    bulk_hip = bulk_hip[bulk_hip.name.isin(names)][["name"] + simbad.RECORD_COLS]
+    covered = set(bulk_hip.name)
+    fresh = [n for n in names if n not in covered]
+    resolved = sources.cached_by_content("resolved", fresh, lambda: simbad.resolve_names(fresh))
+    resolved = pd.concat([resolved, bulk_hip], ignore_index=True)
     log(f"resolved {len(resolved)} names")
 
     log("census objects, keys")
@@ -57,7 +68,10 @@ def main():
             targets[int(r.id_gaia)] = r.object_id
         elif r.object_id.startswith("gaia:"):
             targets[int(r.object_id[5:])] = r.object_id
-    gaia = sources.normalize_gaia_dr3(sources.gaia_by_id(list(targets)))
+    band_ids = set(band.own_gaia_id)
+    targets = {g: o for g, o in targets.items() if g not in band_ids}
+    gaia = sources.cached_by_content("gaia_by_id", targets, lambda: sources.gaia_by_id(list(targets)))
+    gaia = sources.normalize_gaia_dr3(gaia)
     gaia["object_id"] = gaia.own_gaia_id.map(lambda g: targets[int(g)])
     gaia["drop_reason"] = None
     contribs = pd.concat([contribs, gaia], ignore_index=True)

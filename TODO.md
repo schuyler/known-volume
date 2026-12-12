@@ -7,11 +7,12 @@
   export could then drop its hardcoded Sun constants and get absolute G by
   treating the Sun's distance as 1 AU, which works out to the same 4.67. This
   needs a full rebuild.
-- **Duplicate planets.** Eight planets appear twice, once as an
-  UltracoolSheet object and once as a NASA planet attached to a different
-  SIMBAD target: AB Pic b, WD 0806-661 b, b Cen AB b, HIP 99770 b, 2MASS
-  J2236+4751 b, VHS 1256-1257 b, 2MASS J0122-2439 b and 2MASS J2126-8140.
-  Each should be one object.
+- **Duplicate planets.** Ten planets appear twice, once as an
+  UltracoolSheet object and once as a NASA planet, mostly attached to a
+  different SIMBAD target: AB Pic b, WD 0806-661 b, b Cen AB b, HIP 99770 b,
+  2MASS J2236+4751 b, VHS 1256-1257 b, 2MASS J0122-2439 b and 2MASS
+  J2126-8140; ROXs 42B b and 1RXS J1609 b sit on the same host under two
+  names. Each should be one object.
 - **Duplicate ultracool objects.** UltracoolSheet rows at 20–100 pc that are a
   Kirkpatrick object under another name stay separate rows, e.g. PSO
   J243.9421+67.2075 and CWISE J161546.07+671227.4.
@@ -29,39 +30,25 @@
   they miss their Gaia astrometry. A census object with no Gaia ID should take
   a name-joined row's.
 - **SIMBAD-rounded proper motions.** SIMBAD quotes Gaia proper motions with
-  rounded errors, which come out smaller, so about 172k rows credit `pm_src`
-  to `simbad` for what are Gaia values. Either count equal-after-rounding as a
-  tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
-- **Clusters chained into one system.** `group_systems` joins pairwise links
-  transitively, so co-moving cluster members that pass a wide-binary test
-  merge into one system: η Chamaeleontis comes out with 12 companions
-  (EG–EQ Cha, RECX 17, HD 75505), all η Cha cluster siblings. SIMBAD lists
-  η Cha as a single star in the cluster Mamajek 1. The chain is 14 GCNS
-  pairs (bound, flagged multiple rather than binary) at 12,862–141,568 au;
-  El-Badry pairs can't chain, since that catalogue keeps only isolated
-  pairs. It's the only GCNS-linked group bigger than four, and nothing past
-  100 pc chains with the current sources. Fix: drop GCNS multiple-flag
-  pairs unless the two names share a base and differ by component suffix
-  (the primary needn't carry "A"), or the pair is closer than 10,000 au.
-  That breaks η Cha into singles and takes the groups from 431 triples and
-  21 quadruples to 381 and 11.
+  rounded errors, which come out smaller, so about 460k rows (162k inside 100
+  pc) credit `pm_src` to `simbad` for what are Gaia values. Either count
+  equal-after-rounding as a tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
 
 ## Going bigger
 
-- **Bigger volume.** Gaia DR3 has 3.6 million sources with parallax ≥ 5 mas
-  and parallax over error ≥ 5, and 8.8 million at 300 pc, against 542k at
-  100 pc (GCNS keeps about 302k of those). Counting the spurious ones by
-  their negative-parallax mirror, scaled to match GCNS at 100 pc, leaves
-  about 2.3 million real objects at 200 pc and 6.6 million at 300 pc.
-  Counts grow slower than r³ because the disk's density falls by e every
-  300 pc or so from the midplane, and because Gaia loses faint stars with
-  distance. GCNS goes only a little past 100 pc, so a bigger volume needs its
-  own quality cuts against the spurious sources that crowd the galactic plane,
-  and names from catalogue cross-matches: resolving the ~39,000 names the
-  build looks up already takes 30 to 90 minutes.
+- **300 pc.** Gaia DR3 has 8.8 million sources at 300 pc with parallax over
+  error ≥ 5. Counting the spurious ones by their negative-parallax mirror,
+  scaled to match GCNS at 100 pc, leaves about 6.6 million real objects. The
+  same method gave 2.3 million at 200 pc, where the `fidelity_v2` cut keeps
+  2.1 million, so expect 300 pc to come in under 6.6 million too. Counts grow
+  slower than r³ because the disk's density falls by e every 300 pc or so
+  from the midplane, and because Gaia loses faint stars with distance. The
+  Gaia band and the SIMBAD bulk join would go down to 3.33 mas; the 5–10 mas
+  band, about 1.8 million rows, took about an hour and a half to fetch from GAVO on
+  a quiet night.
 - **Flyable region with outer shells.** A complete inner volume (radius
   R_fly, 200 pc say) that the camera can fly through, wrapped in concentric
   shells of brighter stars that it can't.
@@ -80,7 +67,7 @@
     200–250 pc shell alone is 1.93M, essentially every real star there,
     because from a camera at the edge those stars are close.
   - So each shell gets its own M_LIM, falling outward. Measured for
-    R_fly 200 (the 200 pc volume itself is about 2.3M real objects):
+    R_fly 200 (the database holds 2.1M objects within 200 pc):
 
     | Shells (pc @ M_LIM) | Stars |
     |---|---|

@@ -513,6 +513,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "pandas" },
     { name = "pyarrow" },
+    { name = "pyvo" },
     { name = "requests" },
 ]
 
@@ -528,6 +529,7 @@ requires-dist = [
     { name = "duckdb" },
     { name = "pandas" },
     { name = "pyarrow" },
+    { name = "pyvo" },
     { name = "requests" },
 ]
 

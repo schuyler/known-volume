@@ -9,7 +9,7 @@ import pytest
 import export_viewer as ev
 
 ROOT = Path(__file__).resolve().parent.parent
-DB = ROOT / "db" / "known_volume_100pc.parquet"
+DB = ROOT / "db" / "known_volume_200pc.parquet"
 
 
 def row(object_id, name, type_="star", ra=10.0, dec=20.0, dist=5.0, gmag=8.0, bp_rp=1.0, spt="K2", host_id=None,
@@ -259,7 +259,7 @@ def test_photometry_fallbacks(tmp_path):
     assert np.isnan(d["bp_rp"][3]) and np.isnan(d["abs_g"][3])
 
 
-DUCKDB = ROOT / "db" / "known_volume_100pc.duckdb"
+DUCKDB = ROOT / "db" / "known_volume_200pc.duckdb"
 
 
 @pytest.mark.skipif(not (DB.exists() and DUCKDB.exists()), reason="build not run")

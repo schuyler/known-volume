@@ -81,7 +81,7 @@ def records_by_oid(oids):
 
 def gaia_records():
     # parallax bands small enough for the server to return each in one response
-    edges = [7.5, 8, 9, 10, 11, 12, 14, 18, 30, 1e6]
+    edges = [5 + i / 4 for i in range(10)] + [7.5, 8, 9, 10, 11, 12, 14, 18, 30, 1e6]
     parts = [
         _to_records(_tap(SELECT + "JOIN ident i ON i.oidref = b.oid WHERE i.id LIKE 'Gaia DR3 %' "
                          f"AND b.plx_value >= {lo} AND b.plx_value < {hi}"))

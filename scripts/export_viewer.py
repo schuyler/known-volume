@@ -330,8 +330,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
 
 
 def main():
-    df, planets_by_host, orbits_by_host, planets = load_objects(ROOT / "db" / "known_volume_100pc.parquet")
-    members = pd.read_parquet(ROOT / "db" / "known_volume_100pc_members.parquet")
+    df, planets_by_host, orbits_by_host, planets = load_objects(ROOT / "db" / "known_volume_200pc.parquet")
+    members = pd.read_parquet(ROOT / "db" / "known_volume_200pc_members.parquet")
     write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, planets, members), ROOT / "viewer" / "data")
     print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
 

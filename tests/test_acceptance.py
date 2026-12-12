@@ -9,7 +9,7 @@ import merge
 import sources
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = [ROOT / "db" / f"known_volume_100pc{s}.parquet" for s in ("", "_members", "_exceptions")]
+FILES = [ROOT / "db" / f"known_volume_200pc{s}.parquet" for s in ("", "_members", "_exceptions")]
 pytestmark = pytest.mark.skipif(not all(f.exists() for f in FILES), reason="build not run")
 
 
@@ -38,7 +38,7 @@ def test_r1_loads_in_pandas_and_duckdb(obj):
 
 
 def test_r21_duckdb_database(obj, mem, exc):
-    with duckdb.connect(str(ROOT / "db" / "known_volume_100pc.duckdb"), read_only=True) as con:
+    with duckdb.connect(str(ROOT / "db" / "known_volume_200pc.duckdb"), read_only=True) as con:
         for table, df in (("objects", obj), ("members", mem), ("exceptions", exc)):
             got = con.execute(f"select * from {table}").df()
             assert list(got.columns) == list(df.columns) and len(got) == len(df)
@@ -74,9 +74,9 @@ def test_r6_hipparcos_census_zone(obj, mem):
     assert not {int(x) for x in dz.src_row} & {int(x) for x in held}
 
 
-def test_r6_hipparcos_beyond_100pc(obj, mem):
-    # hip2007 rows all have Plx >= 10, so a beyond_100pc drop needs another source's parallax
-    b = set(mem.loc[(mem.src == "hip2007") & (mem.drop_reason == "beyond_100pc"), "object_id"])
+def test_r6_hipparcos_beyond_200pc(obj, mem):
+    # hip2007 rows all have Plx >= MIN_PLX, so a beyond_200pc drop needs another source's parallax
+    b = set(mem.loc[(mem.src == "hip2007") & (mem.drop_reason == "beyond_200pc"), "object_id"])
     others = set(mem.loc[mem.object_id.isin(b) & (mem.src != "hip2007"), "object_id"])
     assert b and b <= others and not b & set(obj.object_id)
 
@@ -116,7 +116,7 @@ def test_r11_system_ids(obj):
 
 def test_r12_free_floating_planets(obj, mem):
     u = sources.normalize_ucs(raw("ucs"))
-    u = u[u.planet_flag & (u.parallax >= 10)]
+    u = u[u.planet_flag & (u.parallax >= merge.MIN_PLX)]
     m = mem[(mem.src == "ucs") & mem.src_row.isin(u.src_row)]
     ok = m.object_id.notna() & m.drop_reason.isna() | m.drop_reason.isin(["census_zone", "nasa_planet"])
     assert ok.all(), m[~ok].head().to_string()

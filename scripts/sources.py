@@ -1,13 +1,15 @@
 """Raw catalogue downloads (cached under data/raw/) and normalizers to the contributions schema."""
+import hashlib
 import io
 import re
+import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import requests
 
-from merge import component_of, make_contribs
+from merge import BAND_MAX_PLX, MIN_PLX, component_of, make_contribs
 
 RAW = Path("data/raw")
 VIZIER_SERVER = "vizier.cfa.harvard.edu"
@@ -23,6 +25,12 @@ def cached(key, download):
     RAW.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, index=False)
     return df
+
+
+def cached_by_content(prefix, items, download):
+    """cached() keyed on the set of items, so a changed input set fetches afresh."""
+    digest = hashlib.sha1("\n".join(map(str, sorted(items))).encode()).hexdigest()[:12]
+    return cached(f"{prefix}_{digest}", download)
 
 
 def _vizier(catalog, columns=("**",), **kw):
@@ -63,11 +71,11 @@ def fetch_hip2007():
 
 def fetch_elbadry():
     return cached(
-        "elbadry",
+        "elbadry_5mas",
         lambda: _vizier(
             "J/MNRAS/506/2269/catalog",
             columns=["Source1", "Source2", "Plx1", "R"],
-            column_filters={"Plx1": ">=10"},
+            column_filters={"Plx1": f">={MIN_PLX:g}"},
         ),
     )
 
@@ -114,6 +122,44 @@ def gaia_by_id(ids):
         q = f"SELECT {GAIA_COLS} FROM gaiadr3.gaia_source WHERE source_id IN ({chunk})"
         out.append(Gaia.launch_job(q).get_results().to_pandas())
     return pd.concat(out, ignore_index=True)
+
+
+BAND_EDGES = [5, 5.5, 6, 6.5, 7.5, BAND_MAX_PLX]
+BAND_COLS = (
+    "g.source_id, g.ra, g.dec, g.ra_error, g.dec_error, g.parallax, g.parallax_error, g.pmra, g.pmdec, "
+    "g.pmra_error, g.pmdec_error, g.radial_velocity, g.radial_velocity_error, g.phot_g_mean_mag, "
+    "g.phot_bp_mean_mag, g.phot_rp_mean_mag, s.fidelity_v2"
+)
+GAVO_TAP = "https://dc.g-vo.org/tap"
+
+
+def _gavo_band(lo, hi):
+    import pyvo
+
+    q = (f"SELECT {BAND_COLS} FROM gaia.dr3lite AS g JOIN gedr3spur.main AS s ON s.source_id = g.source_id "
+         f"WHERE g.parallax >= {lo} AND g.parallax < {hi} AND g.parallax >= 5 * g.parallax_error "
+         f"AND s.fidelity_v2 > 0.5")
+    # GAVO ignores PHASE=RUN in the creation POST and truncates silently without MAXREC
+    job = pyvo.dal.TAPService(GAVO_TAP).submit_job(q, maxrec=16_000_000)
+    job.run()
+    print(f"[{time.strftime('%H:%M:%S')}]   GAVO band {lo}-{hi} mas: submitted {job.url}", flush=True)
+    # GAVO holds a WAIT long-poll past its bound, so pyvo's wait() times out every poll; poll plainly.
+    # Jobs can sit QUEUED for hours behind other users'.
+    while (phase := job.phase) not in ("COMPLETED", "ERROR", "ABORTED"):
+        print(f"[{time.strftime('%H:%M:%S')}]   GAVO band {lo}-{hi} mas: {phase}", flush=True)
+        time.sleep(600)
+    job.raise_if_error()
+    df = job.fetch_result().to_table().to_pandas()
+    job.delete()
+    print(f"[{time.strftime('%H:%M:%S')}]   GAVO band {lo}-{hi} mas: {len(df)} rows", flush=True)
+    return df
+
+
+def fetch_gaia_band():
+    """Raw GAVO rows, 5 <= parallax < BAND_MAX_PLX, one cached bin at a time."""
+    bins = zip(BAND_EDGES, BAND_EDGES[1:])
+    return pd.concat([cached(f"gaia_band_{lo}_{hi}", lambda lo=lo, hi=hi: _gavo_band(lo, hi)) for lo, hi in bins],
+                     ignore_index=True)
 
 
 # ---- normalizers ---------------------------------------------------------------------------------
@@ -270,7 +316,7 @@ def normalize_ucs(raw):
 
 
 def normalize_hip2007(raw):
-    h = raw[raw.Plx >= 10].reset_index(drop=True)
+    h = raw[raw.Plx >= MIN_PLX].reset_index(drop=True)
     d = pd.DataFrame({
         "src_row": h.HIP.astype(str), "src_name": "HIP " + h.HIP.astype(str),
         "lookup_name": "HIP " + h.HIP.astype(str), "hip": h.HIP.astype("Int64"),
