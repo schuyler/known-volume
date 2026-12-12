@@ -473,13 +473,13 @@ def test_search_rows(tmp_path):
         SUN,
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
-    alts = {0: ["Alef"], 1: ["HD 1"]}
+    alts = {0: ["Alef"], 2: ["HD 2"]}
     order = ev.write_viewer_data(df, planets, orbits, alts, tmp_path)
     text = (tmp_path / "search.json").read_text(encoding="utf-8")
     rows = json.loads(text)
     assert "Gaia D" not in text and "Gaia E" not in text
     expected = {int(np.argsort(order)[r]): [n, a] for r, n, a in
-                [(0, "Alpha", ["Alef"]), (1, None, ["HD 1"]), (5, "Beta", []), (6, "Sol", [])]}
+                [(0, "Alpha", ["Alef"]), (1, None, []), (2, None, ["HD 2"]), (5, "Beta", []), (6, "Sol", [])]}
     assert {i: [n, a] for i, n, a in rows} == expected
     ag = ev.abs_g(df.gmag, df.distance_pc)
     ag[6] = ev.SUN_ABS_G

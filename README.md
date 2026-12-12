@@ -63,13 +63,14 @@ uv run python -m http.server -d viewer
 ```
 
 Then open http://localhost:8000. The export reads `db/known_volume_200pc.parquet`
-and its `_members` table, keeps the objects within 100 pc, and writes about
-20 MB to `viewer/data/`, so rerun it after a build. At startup the page loads
-`meta.json`, `meta.bin`, `search.bin`, and from `bands/` the manifest and
-`layer.bin`. It fetches the rest of `bands/` as the camera needs it, and
-`gaia.bin`, the 2.4 MB of Gaia DR3 source IDs, the first time it shows an
-object whose name is one or a search contains "gaia". The page pulls three.js
-from jsDelivr, so it needs an internet connection.
+and its `_members` table, keeps the stars, brown dwarfs and white dwarfs (planets
+are drawn as circles around their hosts), and writes about 110 MB in 2,177
+files to `viewer/data/`, so rerun it after a build. At startup the page loads
+`meta.json` and, from `bands/`, the manifest and `layer.bin`: 2.6 MB in all.
+It fetches the rest of `bands/` as the camera needs it, a file of `labels/` when
+it needs to show an object's name, and `search.json`, 16.6 MB, the first time
+the search box gets focus. The page pulls three.js from jsDelivr, so it needs an
+internet connection.
 
 The published viewer is at https://schuyler.github.io/known-volume/, which
 GitHub redirects to https://schuyler.info/known-volume/. Each push to main
@@ -91,18 +92,18 @@ data before pushing code that reads a new format. GitHub Pages caches every
 file for 10 minutes and doesn't let you change that, so for a few minutes
 after a deploy a visitor can still get the old files.
 
-`bands/` holds the stars cut up for loading on demand, about 8 MB in all;
-from the default starting view at the default settings the page needs 26 of
-its 277 band files. Stars go into bands 1.5 mag wide in
+`bands/` holds the stars cut up for loading on demand, about 53 MB in all;
+from the default starting view at the default settings the page needs 33 of
+its 1,658 band files. Stars go into bands 1.5 mag wide in
 absolute G, each on its own grid of cubic blocks centred on Sol. A band's block
 side is the largest power-of-two multiple of 40 pc no bigger than the distance
 at which its brightest stars still reach magnitude 15, and never under 40 pc.
-So the nine brightest bands are one file each, everything from absolute G 10.5
+So the eight brightest bands are one file each, everything from absolute G 10.5
 on sits in 40 pc cells, and from 12.0 on it's one open-ended band (its `faint`
 edge in the manifest is null). Brown dwarfs, white dwarfs, planet hosts and
 objects with no magnitude go in `layer.bin`, which is always loaded. A system's
 members, and objects that sit at exactly the same position, travel as one unit:
-if any of them belongs in the layer they all go there (about 2,300 ordinary
+if any of them belongs in the layer they all go there (about 7,300 ordinary
 stars ride along that way), and otherwise they're all filed in the band and
 block of the brightest. So whenever one of them is loaded, the rest are too.
 A band file loads once its block comes within the distance from the camera at which the band's brightest stars reach the cutoff
@@ -112,17 +113,29 @@ files (`<band>/<i>_<j>_<k>.bin`, centred on side × (i, j, k)) with their
 counts. Every file holds 25 bytes per
 object, little-endian, column by column: every object's xyz in pc relative to
 the block centre (to Sol in the layer), then every BP−RP, then every absolute
-G, all float32; then every object's row in the export as uint32; then every
-type as uint8.
+G, all float32; then every object's id as uint32; then every type as uint8.
 
-`search.bin` holds 6 bytes per object, little-endian, column by column: every
-object's rank in brightness as seen from Sol (uint32, 0 for Sol), which orders
-search results, then the number of the file that holds it (uint16: 0 for the
-layer, then the band files in manifest order), so the file holding a search
-result can be fetched first.
+An object's id is its position in the order of file (the layer, then the band
+files in manifest order), then system, so each file holds one run of
+consecutive ids and a system's members are consecutive. The page finds an
+object's file by looking its id up in the manifest's counts.
 
-The page draws every star, brown dwarf and white dwarf out to 100 pc, about
-305,000 points, in galactic coordinates with Sol at the origin.
+`labels/` holds what a box shows beyond the point itself, in 515 shards of
+consecutive ids, each cut at a system boundary to hold about 4,096 objects (the
+largest is 112 kB). A shard is little-endian, column by column: every object's
+Gaia DR3 source ID (uint64, 0 unless its name is "Gaia DR3" and the ID), its
+primary's id (int32, −1 for none), its spectral type and tag (uint16 and uint8,
+indexes into tables in `meta.json`), then the displayed names, newline-separated
+and empty for the objects named by their Gaia DR3 ID. Whenever the page needs a label, it fetches the
+shard, so a box always shows a whole system.
+
+`search.json` is a JSON array of `[id, name, alternate names]`, one row per
+object with a searchable name of its own, other names or planets, in the order
+search ranks them: 483,573 rows. Planet names come from `meta.json`. Gaia
+designations aren't in it.
+
+The page draws every star, brown dwarf and white dwarf out to 200 pc, about
+2.1 million points, in galactic coordinates with Sol at the origin.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, holding an arrow key turns the view at a steady 60° a second
 (Cmd-arrows do nothing, since macOS loses the key's release while Cmd is
@@ -149,8 +162,8 @@ for them. It matches anywhere in the name, ignoring case, and you can spell the
 Greek out: "zeta hydri" finds ζ Hydri, "omicron2 ori" finds ο² Orionis. An
 object's other catalogue names work as well: "GJ 570 D" finds Gliese 570D and
 "HIP 2" finds HD 224690, and the list shows the name you matched with the
-object's own name after it in brackets. Gaia source IDs are the exception;
-they're searchable only where one is the name the viewer shows. Survey
+object's own name after it in brackets. Gaia designations are the exception:
+they aren't searchable, even where one is the name the viewer shows. Survey
 designations also match in the short form papers use, hours and minutes of
 right ascension and degrees and arcminutes of declination, with or without the
 J: "WISE 0855-0714" and "WISE J0855-0714" both find WISE J085510.83-071442.5.
@@ -162,8 +175,8 @@ take you to the host star. Exact
 matches come first, then names that start with what you typed, then the rest,
 brightest-from-Earth first within each, and each object appears once. Arrow
 keys and Enter pick from the list, or click; either way the view glides over as
-if you'd double-clicked, once the result's band file has arrived if it hadn't
-already. Escape clears it.
+if you'd double-clicked, once the result's band file and label shard have
+arrived if they hadn't already. Escape clears it.
 
 Below that, in a box of its own, the view range slider hides everything
 farther than a given distance from the object in the top box, from 10 ly out to
@@ -205,7 +218,8 @@ shows as κ¹ Sculptoris B, `71 Tau` as 71 Tauri. SIMBAD's catalogue prefixes co
 off: `V* R Dor` is R Doradus, tagged Variable, and `** KPP 4401B` is KPP 4401B,
 tagged Binary. Catalogue names that merely
 contain a constellation abbreviation, like `[BFO2002] UMi 70502`, are left
-alone.
+alone. An object known only by its Gaia DR3 source ID shows it in the label as
+"Gaia DR3 n".
 
 All the members of a system sit at one distance, that of the member with the
 most precise parallax. Companions' separate parallaxes would otherwise scatter
@@ -228,7 +242,7 @@ circles, even ones too faint to see otherwise or with no magnitude at all, so
 each one shows up on its circle.
 
 Planets aren't drawn as points, since they'd sit right on top of their hosts.
-Instead, each planet with a known semi-major axis (about 1,600 of them) gets a
+Instead, each planet with a known semi-major axis (2,408 of them) gets a
 pale cyan circle around its host, with the semi-major axis as its radius, also
 facing Sol. That one *is* the orbit's size, but not its shape or tilt: the
 direction an orbit is tipped on the sky isn't in the catalogue for any of them,
@@ -246,14 +260,14 @@ than 12 isn't drawn and can't be clicked, except for the object in the top
 box, its companions, and highlighted objects (below). The ☰ menu has sliders
 for all of these: point size, glow size, the magnitude where the glow starts,
 the floor brightness, and the magnitudes for full brightness and the cutoff.
-The cutoff goes up to 15, which keeps the band files to fetch from Sol at 151
-of 277. Your settings are saved in the browser; Reset puts back the defaults
+The cutoff goes up to 15, which keeps the band files to fetch from Sol at 231
+of 1,658. Your settings are saved in the browser; Reset puts back the defaults
 from `viewer/main.js`.
 Where Gaia has no G (Sirius, Vega and most of the other bright stars), the
 magnitude comes from V instead. Where there's no BP−RP, the colour is a rough
 guess from the spectral class letter. Objects with neither colour nor spectral
-type, about 6,400 of them, nearly all faint stars, come out grey. Objects with
-no magnitude at all (1,647: 975 stars, 668 brown dwarfs and 4 white dwarfs)
+type, about 40,600 of them, nearly all stars, come out grey. Objects with
+no magnitude at all (3,425: 2,745 stars, 676 brown dwarfs and 4 white dwarfs)
 aren't drawn unless they're highlighted, in the top box, or companions of a
 primary in the top box.
 
@@ -264,7 +278,7 @@ its natural colour inside a ring in its button's colour (magenta, green, or the
 planet circles' cyan). The point is at least 10 px across so the ring shows at
 any distance, and can be clicked. A brown or white dwarf that hosts planets gets
 the cyan ring when planet hosts are on. From Sol, even at a cutoff of 15, every brown dwarf and all but
-about 520 of the 16,869 white dwarfs are too faint to see, so this is the way
+about 610 of the 87,522 white dwarfs are too faint to see, so this is the way
 to see them. The buttons start off on every visit and Reset leaves them alone.
 
 The Sun has no Gaia photometry or spectral type in the database, so the export

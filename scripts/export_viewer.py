@@ -352,7 +352,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     shown_names = np.array(["" if g else display_name(n) for n, g in zip(df.name, gaia)], dtype=object)
     spt = [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)]
     spt_table = [None, *sorted({s for s in spt if s})]
-    spt_code = np.array([spt_table.index(s) if s else 0 for s in spt], dtype="<u2")
+    spt_index = {s: i for i, s in enumerate(spt_table)}
+    spt_code = np.array([spt_index[s] if s else 0 for s in spt], dtype="<u2")
     tag_code = np.array([TAGS.index(catalogue_tag(n)) for n in df.name], dtype="u1")
     primary = np.full(len(df), -1, dtype="<i4")
     for c, p in system_primary(df, ag).items():
@@ -369,7 +370,7 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     planets = keyed({i: [display_name(n) for n in names] for i, names in planets_by_host.items()})
     rows = search_rows(shown_names[order].tolist(), keyed(alt_names), planets, search_rank(pos[order], ag[order]))
     with open(out_dir / "search.json", "w", encoding="utf-8") as f:
-        json.dump(rows, f, ensure_ascii=False, allow_nan=False)
+        json.dump(rows, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     meta = {
         "count": len(df),
         "radius": RADIUS_PC,
@@ -382,7 +383,7 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
         "orbits": {str(i): a for i, a in keyed(orbits_by_host).items()},
     }
     with open(out_dir / "meta.json", "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, allow_nan=False)
+        json.dump(meta, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return order
 
 

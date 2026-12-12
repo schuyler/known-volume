@@ -97,13 +97,13 @@
     is twice the next fainter one's. Each band gets its own grid of cubic
     blocks, with side the largest power-of-two multiple of 40 pc no bigger
     than the band's visibility radius at the slider cap. Bands visible from
-    everywhere (about M ≤ 7 at 200 pc) are one file each. Everything fainter
-    than about M 12–13.5 goes in one file per 40 pc cell, fetched only near
+    everywhere (M ≤ 6 at 200 pc) are one file each. Everything fainter
+    than M 10.5 goes in one file per 40 pc cell, fetched only near
     the camera. A file is fetched when its block's nearest point is close
     enough for the band's bright edge.
   - The bands are independent, so the grids needn't nest: centre each on Sol
-    (Sol sits near the corner of most nested blocks, so this should cut the
-    initial view's requests; not yet measured), and let bright bands' grids
+    (Sol sits near the corner of most nested blocks; from Sol, M_LIM 12 needs
+    one file per band, 13 requests), and let bright bands' grids
     reach past the flyable region to their visibility radius, which is the
     backdrop.
   - Modelled from the 100 pc luminosity function with the disk's falloff,
@@ -122,6 +122,8 @@
     more. Over HTTP/2 at about 130 KB a request, per-request overhead is
     under 1%. Fetch bright bands first: a few big files put a recognisable
     sky up at once.
+    Measured at 200 pc (1,658 band files) from Sol at M_LIM 12 / 14 / 15:
+    13 / 103 / 231 band requests, 11.1 / 21.7 / 29.1 MB.
   - Separate files beat one file read by byte range. A range over a
     gzip-encoded response counts compressed bytes, so a range-read file must
     be served uncompressed from a host with Range support, and GitHub
@@ -142,18 +144,12 @@
     rebasing moves objects rather than rewriting every vertex, and positions
     lose less to float32 rounding than absolute float32 positions
     (about 1 AU at 100 pc).
-  - The viewer indexes everything by row (primaries, planets, search,
-    picking); with lazy loading those need stable global ids, and search
-    needs its own index carrying each object's file number, so choosing a
-    result can fetch its file and fly there. At 200 pc the search names alone are about
-    8 MB, too much to load up front, so search needs splitting too: by
-    prefix, or eager only for SIMBAD and catalogue names.
   - Brown dwarfs and white dwarfs are faint (mostly M_G 12–16 and beyond),
     so a magnitude cut drops them a few pc out; the nearest brown dwarfs
     are G 17–20, and most T and Y dwarfs have no G at all. The highlightable
     objects (brown dwarfs, white dwarfs and planet hosts) and the objects with no
     magnitude, which can't be sorted into a band, ship as a layer that's
-    always loaded: about 23k objects at 100 pc, perhaps 100k (2.5 MB) at
+    always loaded: about 23k objects at 100 pc, 100,842 (2.5 MB) at
     200 pc.
   - The limiting-magnitude slider stops at 15, the cap the blocks are sized
     for. The cut is on apparent magnitude, so close up everything nearby
@@ -167,9 +163,6 @@
 
     At 300 pc the cap should drop to 14 (15 strains phones there); 15 suits
     200 pc.
-  - Start at 100 pc: build band files from the current data and switch the
-    viewer to them, checking against the viewer as it stands, before going
-    bigger.
 
 - **Code and data versions must match.** The page deploys on push and the
   data by `scripts/deploy_data.sh`, and GitHub Pages caches every file for 10
@@ -221,14 +214,6 @@
   star-free layer if SVS publishes one. A glow-only image compresses well,
   likely under 1 MB as JPEG. It needs its own brightness setting against
   the points, and the brightest stars may leave halos that need masking.
-- **Ring planet hosts instead of tinting them.** The Planet hosts button
-  draws hosts in cyan in place of their BP−RP colour. That suits brown and
-  white dwarfs, which are nearly all invisible otherwise, but 1,069 of the
-  1,092 hosts are visible from Sol at a cutoff of 15 anyway, so for them the
-  tint mostly throws away what kind of star each is. With the button on, a
-  host should keep its own colour inside a thin cyan ring. Keep it behind the
-  button: about 1,100 rings at once would clutter the sky.
-
 - **Pointer to an off-screen Sol.** The gold ring only marks Sol when it's on
   screen. After a double-click frames a nearby system tightly, Sol is usually
   off-screen or behind the camera (from Sirius, until you've zoomed out to
@@ -243,15 +228,24 @@
   far it goes. Travelling at a constant speed instead would make farther
   stars take longer to reach, so distance reads as time. It would also give
   the loader time to fetch the band files near the destination before you
-  arrive. A cross-volume trip of 200 pc would need a speed fast enough not to
+  arrive. A cross-volume trip of 400 pc would need a speed fast enough not to
   drag, and a hop of a few AU would be over in a frame, so it may need a floor
   and a cap on the duration.
 
-- **Single stars with no magnitude.** 560 stars with no magnitude are
+- **Single stars with no magnitude.** 2,316 stars with no magnitude are
   neither planet hosts nor companions, so no highlight button covers them
-  and they're drawn only when they're in the top box. You can reach one
-  only by searching for its name. Some setting should draw them, so they
-  can be found by browsing.
+  and they're drawn only when they're in the top box. Search reaches the
+  627 with a name; the other 1,689 are named only by their Gaia DR3 ID,
+  which search leaves out, so nothing reaches them. Some setting should
+  draw them, so they can be found by browsing.
+- **View range out to the volume's edge.** The view range slider's last
+  stop before "all" is about 99 pc, so ranges between 100 and 400 pc around
+  the centre object can't be chosen. Its last finite stop should reach at
+  least the export radius.
+- **Retry failed fetches.** A label shard or `search.json` whose fetch fails
+  is never asked for again, so those labels stay empty, or search stays
+  empty, until a reload. A failed fetch should be retried the next time it's
+  needed.
 - **Circles around undrawn companions.** Centred on one companion, a sibling
   with no magnitude isn't drawn but its grey circle is, so the circle runs
   through an empty spot (see the no-magnitude bullet under Planets as points).
@@ -263,9 +257,10 @@
   right. Untested; if it does, a media query could move them.
 - **Multiple stars button.** Companion circles draw only for the system in
   the top box. A fourth button, "Multiple stars", beside the three highlight
-  buttons, would bring back every system's circles. Still to settle: whether
-  it also tints the members, like the other buttons. This overlaps System
-  links below.
+  buttons, would bring back every system's circles. Primaries are known only
+  from the label shards, so it would need the shards of every loaded file.
+  Still to settle: whether it also tints the members, like the other
+  buttons. This overlaps System links below.
 - **Planets as points, and gaps in the circles.** Planets get no point of
   their own, only their cyan circle, and a companion sits on its grey circle
   where it's hard to pick out.
@@ -277,7 +272,7 @@
     and 2 px minimum), not by magnitude.
   - Planets aren't objects in the export, so their points come from the
     host's position plus `axisU`, filled alongside the circles: one extra
-    `Points` for all 1,615, independent of the band files. Hosts are all
+    `Points` for all 2,408, independent of the band files. Hosts are all
     in the layer.
   - Each circle gets a gap centred on its point, so the point stands
     clear: a planet's gap around angle 0, and a companion's slightly
