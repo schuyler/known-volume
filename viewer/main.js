@@ -99,20 +99,18 @@ const fragment = `
     float ring = vHl * smoothstep(0.30, 0.38, r) * (1.0 - smoothstep(0.42, 0.50, r));
     gl_FragColor = vec4(vColor * vI * exp(-16.0 * r * r) + vTint * ring, 1.0);
   }`;
-// One instance per companion or planet: a circle around its primary or host, facing Sol.
+// One instance per companion of the centre's system or per planet: a circle around its primary or host, facing Sol.
 const trackVertex = `
   attribute vec3 centre;
   attribute vec3 axisU;
   attribute vec3 axisV;
-  attribute float sys; // a companion's primary; -1 for a planet
-  uniform float uSystem;
   uniform float uRange;
   uniform vec3 uCentre;
   uniform float uHalfHeight;
   void main() {
     float across = 2.0 * length(axisU) * projectionMatrix[1][1] * uHalfHeight
       / length((modelViewMatrix * vec4(centre, 1.0)).xyz);
-    if (length(centre - uCentre) > uRange || (sys >= 0.0 && sys != uSystem) || across < ${TRACK_MIN_PX.toFixed(1)}) {
+    if (length(centre - uCentre) > uRange || across < ${TRACK_MIN_PX.toFixed(1)}) {
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
       return;
     }
@@ -190,27 +188,21 @@ function bpRpColor(v) {
 
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
 
-const [manifest, meta, metaBuf, layerBuf, buf] = await Promise.all([
+const [manifest, meta, layerBuf] = await Promise.all([
   fetch(DATA + "bands/manifest.json").then((r) => r.json()),
   fetch(DATA + "meta.json").then((r) => r.json()),
-  fetch(DATA + "meta.bin").then((r) => r.arrayBuffer()),
   fetch(DATA + "bands/layer.bin").then((r) => r.arrayBuffer()),
-  fetch(DATA + "search.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
-// search.bin serves search only: each object's rank in result order, and the number of the file that holds it
-// (0 is the layer, then the band files in manifest order), so an unloaded result's file can be fetched.
-const searchRank = new Uint32Array(buf, 0, N);
-const fileOf = new Uint16Array(buf, 4 * N, N);
-const primary = new Int32Array(metaBuf, 0, N);
-const sptCode = new Uint16Array(metaBuf, 4 * N, N);
-const tagCode = new Uint8Array(metaBuf, 6 * N, N);
 
 // Per object, filled as its file loads (slot is -1 until then).
 const slot = new Int32Array(N).fill(-1); // index into files
 const slotIndex = new Int32Array(N); // index within that file
 const absG = new Float32Array(N).fill(MISSING_ABS_G);
 const typeCode = new Uint8Array(N);
+// Filled as label shards arrive (see addShard).
+const primaryOf = new Int32Array(N).fill(-1);
+const companionsOf = new Map();
 
 // Files hold positions relative to their centre. The GPU gets positions relative to a render origin
 // (with each Points moved to the origin), which rebase() keeps near the orbit target, so float32 rounding
@@ -239,33 +231,22 @@ function posOf(id, out) {
   return out.set(centre[0] + local[j], centre[1] + local[j + 1], centre[2] + local[j + 2]);
 }
 
-const companions = [];
-primary.forEach((p, c) => { if (p >= 0) companions.push([c, p]); });
-const primaryOf = new Int32Array(N).fill(-1);
-const companionsOf = new Map();
-for (const [c, p] of companions) {
-  primaryOf[c] = p;
-  companionsOf.set(p, [...(companionsOf.get(p) ?? []), c]);
-}
 const unitCircle = new Float32Array(3 * TRACK_SEGMENTS);
 for (let k = 0; k < TRACK_SEGMENTS; k++) {
   unitCircle[3 * k] = Math.cos(2 * Math.PI * k / TRACK_SEGMENTS);
   unitCircle[3 * k + 1] = Math.sin(2 * Math.PI * k / TRACK_SEGMENTS);
 }
 const uHalfHeight = { value: innerHeight / 2 };
-const uSystem = { value: -1 }; // primary of the centre object (or the centre itself); only its companion circles draw
-function makeTracks(sys, tint) {
-  const n = sys.length;
+function makeTracks(n, tint) {
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(unitCircle, 3));
   for (const name of ["centre", "axisU", "axisV"]) {
     geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(3 * n), 3));
   }
-  geometry.setAttribute("sys", new THREE.InstancedBufferAttribute(Float32Array.from(sys), 1));
   const lines = new THREE.LineLoop(geometry, new THREE.ShaderMaterial({
     vertexShader: trackVertex,
     fragmentShader: trackFragment,
-    uniforms: { uRange: material.uniforms.uRange, uCentre, TRACK: material.uniforms.TRACK, uHalfHeight, uSystem,
+    uniforms: { uRange: material.uniforms.uRange, uCentre, TRACK: material.uniforms.TRACK, uHalfHeight,
       uTint: { value: new THREE.Vector3(...tint) } },
     depthWrite: false,
   }));
@@ -273,25 +254,17 @@ function makeTracks(sys, tint) {
   scene.add(lines);
   return lines;
 }
-const tracks = makeTracks(companions.map(([, p]) => p), [1, 1, 1]);
+let systemTracks = makeTracks(0, [1, 1, 1]); // the companion circles of the centre's system
 const planets = Object.entries(meta.orbits).flatMap(([h, as]) => as.map((a) => [Number(h), a * PC_PER_AU]));
-const planetTracks = makeTracks(planets.map(() => -1), PLANET_TINT);
+const planetTracks = makeTracks(planets.length, PLANET_TINT);
 const toCompanion = new THREE.Vector3();
 const primaryDir = new THREE.Vector3();
 const hostDir = new THREE.Vector3();
 const planetU = new THREE.Vector3();
 const planetV = new THREE.Vector3();
 const scratch = new THREE.Vector3();
-// Fills the tracks of file fi's objects; the rest keep zero axes, which the track shader hides.
-function fillTracks(fi) {
-  const { axisU, axisV, centre } = tracks.geometry.attributes;
-  companions.forEach(([c, p], k) => {
-    if (slot[p] !== fi) return; // the companion is in the same file
-    posOf(p, primaryDir);
-    toCompanion.copy(posOf(c, scratch)).sub(primaryDir).toArray(axisU.array, 3 * k);
-    scratch.copy(primaryDir).sub(origin).toArray(centre.array, 3 * k);
-    primaryDir.normalize().cross(toCompanion).toArray(axisV.array, 3 * k);
-  });
+// Fills the planet tracks of file fi's hosts; the rest keep zero axes, which the track shader hides.
+function fillPlanetTracks(fi) {
   const attrs = planetTracks.geometry.attributes;
   planets.forEach(([h, a], k) => {
     if (slot[h] !== fi) return;
@@ -302,7 +275,7 @@ function fillTracks(fi) {
     planetV.crossVectors(hostDir, planetU).multiplyScalar(a).toArray(attrs.axisV.array, 3 * k);
     planetU.multiplyScalar(a).toArray(attrs.axisU.array, 3 * k);
   });
-  for (const a of [axisU, axisV, centre, attrs.axisU, attrs.axisV, attrs.centre]) a.needsUpdate = true;
+  for (const a of [attrs.axisU, attrs.axisV, attrs.centre]) a.needsUpdate = true;
 }
 
 const raycaster = new THREE.Raycaster();
@@ -320,15 +293,14 @@ const posA = new THREE.Vector3();
 const posB = new THREE.Vector3();
 const separation = (a, b) => posOf(a, posA).distanceTo(posOf(b, posB));
 
-const sol = meta.name.indexOf("Sol");
+const sol = meta.sol;
 let centre = sol;
-uSystem.value = sol;
 const centrePos = new THREE.Vector3(); // absolute; Sol is at the origin
 let selected = -1;
-let pending = -1; // a chosen result whose file is still loading
+let pending = -1; // a chosen object whose file or label shard is still loading
 let range = NO_LIMIT;
 
-const trackHosts = [[tracks, companions.map(([, p]) => p)], [planetTracks, planets.map(([h]) => h)]];
+const trackHosts = [[systemTracks, []], [planetTracks, planets.map(([h]) => h)]];
 function placeFile({ points, ids, local, centre: c }) {
   const position = points.geometry.attributes.position;
   for (let k = 0; k < 3 * ids.length; k++) position.array[k] = c[k % 3] + local[k] - origin.getComponent(k % 3);
@@ -383,23 +355,48 @@ function coincident(i) {
   return same.sort((a, b) => a - b);
 }
 
-// DR3 source ids for objects named "Gaia DR3 <id>"; fetched the first time one is shown or searched for.
-let gaia = null;
-let gaiaLoad = null;
-function loadGaia() {
-  gaiaLoad ??= fetch(DATA + "gaia.bin").then((r) => r.arrayBuffer()).then((b) => {
-    gaia = new BigUint64Array(b);
-    buildIndex();
-    fillBox(centreBox, centre, ORIGIN, "from Sol");
-    if (selected >= 0) fillLabel();
-    runSearch();
-  });
+// Label data per object comes in shards of consecutive ids, each holding whole filing units.
+// Index of the last element of sorted that is at most x.
+function lastAtMost(sorted, x) {
+  let lo = 0, hi = sorted.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (sorted[mid] <= x) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
-function nameOf(i) {
-  if (meta.name[i] !== null) return meta.name[i];
-  if (gaia) return `Gaia DR3 ${gaia[i]}`;
-  loadGaia();
-  return "Gaia DR3 …";
+const shardOf = (id) => lastAtMost(meta.labels, id);
+const shards = new Map();
+const requested = new Set();
+function requestShard(s) {
+  if (requested.has(s)) return;
+  requested.add(s);
+  fetch(`${DATA}labels/${s}.bin`).then((r) => r.arrayBuffer()).then((b) => addShard(s, b));
+}
+function addShard(s, buf) {
+  const start = meta.labels[s];
+  const n = (meta.labels[s + 1] ?? N) - start;
+  const shard = {
+    start,
+    gaia: new BigUint64Array(buf, 0, n),
+    primary: new Int32Array(buf, 8 * n, n),
+    spt: new Uint16Array(buf, 12 * n, n),
+    tag: new Uint8Array(buf, 14 * n, n),
+    names: new TextDecoder().decode(new Uint8Array(buf, 15 * n)).split("\n"),
+  };
+  shards.set(s, shard);
+  shard.primary.forEach((p, k) => {
+    if (p < 0) return;
+    primaryOf[start + k] = p;
+    companionsOf.set(p, [...(companionsOf.get(p) ?? []), start + k]);
+  });
+  if (shardOf(centre) === s) {
+    setSystem();
+    fillBox(centreBox, centre, ORIGIN, "from Sol");
+  }
+  if (selected >= 0 && shardOf(selected) === s) fillLabel();
+  tryPending();
 }
 
 function distText(pc) {
@@ -416,21 +413,28 @@ function textDiv(className, text) {
 }
 
 function fillBox(box, i, ref, suffix) {
+  const shard = shards.get(shardOf(i));
+  if (!shard) {
+    requestShard(shardOf(i));
+    box.replaceChildren();
+    return;
+  }
   box.replaceChildren(...coincident(i).map((j) => {
+    const k = j - shard.start;
     const d = posOf(j, scratch).distanceTo(ref);
     const type = meta.types[typeCode[j]];
-    const spt = meta.spt_table[sptCode[j]];
+    const spt = meta.spt_table[shard.spt[k]];
     const typeWords = type.replaceAll("_", " ");
     const mag = box === label ? absG[j] + 5 * Math.log10(d / 10) : absG[j];
     const magText = absG[j] >= MISSING_ABS_G || (box === label && d === 0) ? ""
       : `${box === label ? "Mag." : "Abs. mag."} ${mag.toFixed(1).replace(/^-0\.0$/, "0.0")}`;
-    const second = [meta.tag_table[tagCode[j]],
+    const second = [meta.tag_table[shard.tag[k]],
       type === "star" || (spt ?? "").toLowerCase().includes(typeWords) ? "" : typeWords, spt,
       magText, d > 0 ? `${distText(d)} ${suffix}` : ""]
       .filter(Boolean).join(" \u00b7 ");
     const entry = document.createElement("div");
     entry.className = "entry";
-    entry.append(textDiv("name", nameOf(j)));
+    entry.append(textDiv("name", shard.names[k] || `Gaia DR3 ${shard.gaia[k]}`));
     if (second) entry.append(textDiv("", second));
     if (meta.planets[j]) entry.append(textDiv("", `planets: ${meta.planets[j].join(", ")}`));
     return entry;
@@ -469,7 +473,7 @@ function pick(event) {
   const px = Math.max(PICK_PX, settings.STAR_PX * settings.GLOW / 2);
   const tolerance = px * THREE.MathUtils.degToRad(camera.fov) / rect.height;
   // World radius wide enough for the farthest point in the volume; the angular filter does the real work.
-  raycaster.params.Points.threshold = tolerance * (camera.position.length() + 100);
+  raycaster.params.Points.threshold = tolerance * (camera.position.length() + meta.radius);
   const score = (h) => h.distanceToRay / h.distance;
   const hits = raycaster.intersectObjects(files.map((f) => f.points))
     .map((h) => ({ ...h, id: h.object.userData.ids[h.index] }))
@@ -492,6 +496,11 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   }
   down = null;
 });
+function tryPending() {
+  if (pending < 0) return;
+  requestShard(shardOf(pending));
+  if (slot[pending] >= 0 && shards.has(shardOf(pending))) goTo(pending);
+}
 let glide = null;
 const ease = (t) => t * t * (3 - 2 * t);
 const step = new THREE.Vector3();
@@ -508,6 +517,27 @@ function viewDistance(i) {
   const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
   return Math.max(MIN_DISTANCE_PC, radius / (SYSTEM_FILL * tanHalfFov));
 }
+// Draws the companion circles of the centre's system and exempts the centre and its companions from fading,
+// once the centre's file and label shard are both in.
+function setSystem() {
+  if (slot[centre] < 0 || !shards.has(shardOf(centre))) return;
+  const primary = primaryOf[centre] >= 0 ? primaryOf[centre] : centre;
+  const members = companionsOf.get(primary) ?? [];
+  scene.remove(systemTracks);
+  systemTracks.geometry.dispose();
+  systemTracks.material.dispose();
+  systemTracks = makeTracks(members.length, [1, 1, 1]);
+  systemTracks.position.copy(origin);
+  trackHosts[0] = [systemTracks, members.map(() => primary)];
+  const { axisU, axisV, centre: c } = systemTracks.geometry.attributes;
+  members.forEach((m, k) => {
+    posOf(primary, primaryDir);
+    toCompanion.copy(posOf(m, scratch)).sub(primaryDir).toArray(axisU.array, 3 * k);
+    scratch.copy(primaryDir).sub(origin).toArray(c.array, 3 * k);
+    primaryDir.normalize().cross(toCompanion).toArray(axisV.array, 3 * k);
+  });
+  markExempt();
+}
 function markExempt() {
   for (const f of files) {
     f.points.geometry.attributes.exempt.array.fill(0);
@@ -519,12 +549,11 @@ function markExempt() {
 }
 function goTo(i) {
   centre = i;
-  uSystem.value = primaryOf[i] >= 0 ? primaryOf[i] : i;
   selected = -1;
   pending = -1;
   posOf(i, centrePos);
   uCentre.value.copy(centrePos).sub(origin);
-  markExempt();
+  setSystem();
   glide = {
     delta: centrePos.clone().sub(controls.target),
     r0: camera.position.distanceTo(controls.target),
@@ -537,31 +566,34 @@ function goTo(i) {
 }
 renderer.domElement.addEventListener("dblclick", (e) => {
   const best = pick(e);
-  if (best >= 0) goTo(best);
+  if (best >= 0) {
+    pending = best;
+    tryPending();
+  }
 });
 
 const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(GREEK_RE, (c) => GREEK[c]).replace(/\s+/g, " ").trim()
   .replace(/\u2212/g, "-").replace(/(?<![^ ])j(?=\d|$)/g, "");
 // obj is what a result stands for: an object appears once, but a host and its planets are separate results.
-// Entries keep a host's row rather than its name, so building the index never needs the Gaia IDs.
-let index;
-function buildIndex() {
+// hostName is the bracketed name of the object an alternate name or planet belongs to.
+let index = null; // until search.json arrives
+function buildIndex(rows) {
   index = [];
-  for (let i = 0; i < N; i++) {
-    const name = meta.name[i] ?? (gaia && `Gaia DR3 ${gaia[i]}`);
-    if (name) index.push({ key: norm(name), label: name, i, obj: i });
-  }
-  for (const [row, names] of Object.entries(meta.alt)) {
-    for (const a of names) index.push({ key: norm(a), label: a, host: Number(row), i: Number(row), obj: Number(row) });
-  }
   let obj = N;
-  for (const [host, names] of Object.entries(meta.planets)) {
-    for (const p of names) index.push({ key: norm(p), label: p, host: Number(host), i: Number(host), obj: obj++ });
+  for (const [id, name, alts] of rows) {
+    if (name !== null) index.push({ key: norm(name), label: name, i: id, obj: id });
+    for (const a of alts) index.push({ key: norm(a), label: a, hostName: name, i: id, obj: id });
+    for (const p of meta.planets[id] ?? []) index.push({ key: norm(p), label: p, hostName: name, i: id, obj: obj++ });
   }
-  index.sort((a, b) => searchRank[a.i] - searchRank[b.i]); // brightness as seen from Sol
 }
-buildIndex();
+let searchLoad = null;
+function loadSearch() {
+  searchLoad ??= fetch(DATA + "search.json").then((r) => r.json()).then((rows) => {
+    buildIndex(rows);
+    runSearch();
+  });
+}
 
 function search(q) {
   const buckets = [[], [], []]; // exact, prefix, substring
@@ -586,7 +618,7 @@ let highlight = 0;
 function showResults() {
   results.replaceChildren(...matches.map((entry, k) => {
     const row = document.createElement("li");
-    row.textContent = entry.host === undefined ? entry.label : `${entry.label} (${nameOf(entry.host)})`;
+    row.textContent = entry.hostName ? `${entry.label} (${entry.hostName})` : entry.label;
     row.classList.toggle("on", k === highlight);
     row.addEventListener("click", () => choose(entry.i));
     return row;
@@ -599,23 +631,19 @@ function clearSearch() {
   showResults();
 }
 function choose(i) {
-  if (slot[i] >= 0) goTo(i);
-  else {
-    pending = i;
-    clearSearch();
-  }
+  pending = i;
+  clearSearch();
+  tryPending();
   searchBox.blur();
 }
 function runSearch() {
   const q = norm(searchBox.value);
-  matches = q.length >= 2 ? search(q) : [];
+  matches = q.length >= 2 && index ? search(q) : [];
   highlight = 0;
   showResults();
 }
-searchBox.addEventListener("input", () => {
-  if (norm(searchBox.value).includes("gaia")) loadGaia();
-  runSearch();
-});
+searchBox.addEventListener("focus", loadSearch);
+searchBox.addEventListener("input", runSearch);
 searchBox.addEventListener("keydown", (e) => {
   e.stopPropagation(); // typing mustn't reach the camera's key handlers on window
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -700,10 +728,12 @@ function placeScale(targetDist) {
 // Files by key, with the block each covers; keyOfFile is indexed by file number.
 const catalogue = new Map();
 const keyOfFile = ["layer"];
+const fileStart = [0, manifest.layer]; // first id of each file: a file's objects are consecutive ids
 manifest.bands.forEach(({ bright, side, files: blocks }, band) => {
   for (const [i, j, k, n] of blocks) {
     const key = `${band}/${i}_${j}_${k}`;
     keyOfFile.push(key);
+    fileStart.push(fileStart[fileStart.length - 1] + n);
     catalogue.set(key, { key, band, bright, half: side / 2, n, centre: [side * i, side * j, side * k] });
   }
 });
@@ -748,12 +778,12 @@ function addFile(key, buf, n, fileCentre) {
   placeFile(file);
   scene.add(points);
   loaded.add(key);
-  fillTracks(fi);
+  fillPlanetTracks(fi);
   if (slot[centre] === fi) {
-    markExempt();
+    setSystem();
     fillBox(centreBox, centre, ORIGIN, "from Sol");
   }
-  if (pending >= 0 && slot[pending] >= 0) goTo(pending);
+  tryPending();
 }
 
 // Keys of the files the camera needs: the layer, and each band file whose block comes within the visibility
@@ -772,7 +802,7 @@ function neededFiles(cameraPos, centrePosition, mLim, viewRange) {
 // Starts fetches up to MAX_INFLIGHT: the pending result's file first, then bright bands, then the files that
 // became needed most recently.
 function pump(needed) {
-  const first = pending >= 0 ? keyOfFile[fileOf[pending]] : null;
+  const first = pending >= 0 ? keyOfFile[lastAtMost(fileStart, pending)] : null;
   if (first) needed.add(first);
   for (const key of neededSince.keys()) if (!needed.has(key)) neededSince.delete(key);
   const queue = [];

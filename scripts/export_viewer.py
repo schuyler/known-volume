@@ -1,4 +1,4 @@
-"""Export the 100 pc objects to viewer/data/ for the browser viewer."""
+"""Export the 200 pc objects to viewer/data/ for the browser viewer."""
 import json
 import re
 import shutil
@@ -56,6 +56,8 @@ PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
 GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
 GAIA_DR3 = re.compile(r"^Gaia DR3 (\d+)$")
 TAGS = [None, "Variable", "Binary"]
+RADIUS_PC = 200
+LABEL_SHARD = 4096  # objects per label shard, before rounding up to whole filing units
 BAND_WIDTH = 1.5  # mag
 BASE_CELL = 40.0  # pc
 SLIDER_CAP = 15.0  # limiting magnitude that sizes the blocks
@@ -112,7 +114,7 @@ def catalogue_tag(name):
 def load_objects(parquet_path):
     df = pd.read_parquet(parquet_path)
     planets = df[df.type == "planet"]
-    objs = df[(df.type != "planet") & (df.distance_pc <= 100)].reset_index(drop=True)
+    objs = df[(df.type != "planet") & (df.distance_pc <= RADIUS_PC)].reset_index(drop=True)
     index_of = {oid: i for i, oid in enumerate(objs.object_id)}
     planets_by_host = {}
     for host, name in zip(planets.host_id, planets.name):
@@ -240,13 +242,11 @@ def filing_units(pos, primary):
             return label
 
 
-def write_band_files(pos, bp_rp, ag, types, primary, hosts, out_dir):
-    """Split the objects into the layer and per-band block files under out_dir/bands, each filing unit whole.
+def file_objects(pos, ag, types, primary, hosts):
+    """Assign each object to the layer or a band file, each filing unit whole.
 
-    Returns id -> file number: 0 is the layer, then the band files in manifest order."""
-    bands_dir = out_dir / "bands"
-    shutil.rmtree(bands_dir, ignore_errors=True)
-    bands_dir.mkdir()
+    Returns (file number per object: 0 is the layer, then the band files in manifest order;
+    filing unit per object; manifest)."""
     n = len(pos)
     unit = filing_units(pos, primary)
     layer = (types != 0) | np.isnan(ag)
@@ -261,37 +261,85 @@ def write_band_files(pos, bp_rp, ag, types, primary, hosts, out_dir):
     head_of[unit[heads]] = heads
     filing = head_of[unit]
     file_number = np.zeros(n, np.uint16)
-
-    def write(path, ids, centre):
-        with open(path, "wb") as f:
-            f.write((pos[ids].astype(np.float64) - centre).astype("<f4").tobytes())
-            f.write(bp_rp[ids].astype("<f4").tobytes())
-            f.write(ag[ids].astype("<f4").tobytes())
-            f.write(ids.astype("<u4").tobytes())
-            f.write(types[ids].astype(np.uint8).tobytes())
-
-    ids = np.flatnonzero(layer)
-    write(bands_dir / "layer.bin", ids, 0)
     rest = np.flatnonzero(~layer)
     edges = band_edges(ag[filing[rest]])
     sides = np.array([block_side(b) for b, _ in edges])
     band = np.searchsorted([b for b, _ in edges], ag[filing[rest]], side="right") - 1
     block = np.floor(pos[filing[rest]] / sides[band, None] + 0.5).astype(int)
     keys, group = np.unique(np.column_stack([band, block]), axis=0, return_inverse=True)
-    manifest = [{"bright": b, "faint": f, "side": float(s), "files": []} for (b, f), s in zip(edges, sides)]
+    bands = [{"bright": b, "faint": f, "side": float(s), "files": []} for (b, f), s in zip(edges, sides)]
     for g, (b, *ijk) in enumerate(keys):
         members = rest[group.ravel() == g]
-        (bands_dir / str(b)).mkdir(exist_ok=True)
-        write(bands_dir / str(b) / ("_".join(map(str, ijk)) + ".bin"), members, sides[b] * np.array(ijk))
-        manifest[b]["files"].append([*map(int, ijk), len(members)])
+        bands[b]["files"].append([*map(int, ijk), len(members)])
         file_number[members] = g + 1
+    return file_number, unit, {"origin": [0, 0, 0], "layer": int(layer.sum()), "bands": bands}
+
+
+def write_band_files(pos, bp_rp, ag, types, file_number, manifest, out_dir):
+    """Write the layer, the band files and the manifest under out_dir/bands; ids are positions in file order."""
+    bands_dir = out_dir / "bands"
+    shutil.rmtree(bands_dir, ignore_errors=True)
+    bands_dir.mkdir()
+    files = [(bands_dir / "layer.bin", np.zeros(3))]
+    for b, band in enumerate(manifest["bands"]):
+        (bands_dir / str(b)).mkdir()
+        files += [(bands_dir / str(b) / f"{i}_{j}_{k}.bin", band["side"] * np.array([i, j, k]))
+                  for i, j, k, _ in band["files"]]
+    starts = np.searchsorted(file_number, np.arange(len(files) + 1))
+    for (path, centre), a, b in zip(files, starts, starts[1:]):
+        ids = np.arange(a, b)
+        with open(path, "wb") as f:
+            f.write((pos[ids].astype(np.float64) - centre).astype("<f4").tobytes())
+            f.write(bp_rp[ids].astype("<f4").tobytes())
+            f.write(ag[ids].astype("<f4").tobytes())
+            f.write(ids.astype("<u4").tobytes())
+            f.write(types[ids].astype(np.uint8).tobytes())
     with open(bands_dir / "manifest.json", "w") as f:
-        json.dump({"origin": [0, 0, 0], "layer": len(ids), "bands": manifest}, f)
-    return file_number
+        json.dump(manifest, f)
+
+
+def label_shards(unit):
+    """Start ids of the label shards, given each id's filing unit (a unit's ids are consecutive)."""
+    bounds = [*np.flatnonzero(np.r_[True, unit[1:] != unit[:-1]]).tolist(), len(unit)]
+    starts, size = [0], 0
+    for a, b in zip(bounds, bounds[1:]):
+        if size and size + b - a > LABEL_SHARD:
+            starts.append(a)
+            size = 0
+        size += b - a
+    return starts
+
+
+def write_labels(gaia, primary, spt_code, tag_code, names, starts, out_dir):
+    """Write out_dir/labels/<s>.bin per shard; every argument is indexed by id, names are "" for Gaia DR3 objects."""
+    labels_dir = out_dir / "labels"
+    shutil.rmtree(labels_dir, ignore_errors=True)
+    labels_dir.mkdir()
+    assert not any("\n" in name for name in names)
+    for s, (a, b) in enumerate(zip(starts, [*starts[1:], len(names)])):
+        with open(labels_dir / f"{s}.bin", "wb") as f:
+            f.write(gaia[a:b].astype("<u8").tobytes())
+            f.write(primary[a:b].astype("<i4").tobytes())
+            f.write(spt_code[a:b].astype("<u2").tobytes())
+            f.write(tag_code[a:b].astype("u1").tobytes())
+            f.write("\n".join(names[a:b]).encode())
+
+
+def search_rows(names, alt_names, planets_by_host, rank):
+    """[id, name, alternate names] for each object with a name that isn't a Gaia designation, alternates or planets,
+    in rank order; name is null when it is "" or a Gaia designation."""
+    rows = []
+    for i, name in enumerate(names):
+        name = None if not name or GAIA_ID.match(name) else name
+        if name is not None or i in alt_names or i in planets_by_host:
+            rows.append([i, name, alt_names.get(i, [])])
+    rows.sort(key=lambda r: rank[r[0]])
+    return rows
 
 
 def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
-    """Row order is the object id that every file shares."""
+    """Object ids are positions in the order (file number, filing unit, row of df), so each file's objects and each
+    unit's are consecutive ids. Returns the row of df of each id."""
     out_dir.mkdir(parents=True, exist_ok=True)
     dist = system_distance(df)
     pos = galactic_xyz(df.ra, df.dec, dist)
@@ -300,36 +348,42 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     sun = (dist == 0).to_numpy()
     bp_rp[sun], ag[sun] = SUN_BP_RP, SUN_ABS_G
     types = df.type.map(TYPES.index).to_numpy(np.uint8)
-    # DR3 names are rebuilt in the viewer from gaia.bin, which it loads only when one is shown or searched for.
     gaia = np.array([int(m[1]) if (m := GAIA_DR3.match(n)) else 0 for n in df.name], dtype="<u8")
-    shown_names = [None if g else display_name(n) for n, g in zip(df.name, gaia)]
+    shown_names = np.array(["" if g else display_name(n) for n, g in zip(df.name, gaia)], dtype=object)
     spt = [readable_spt(SUN_SPT if d == 0 else s, a) for s, d, a in zip(df.spt, dist, ag)]
     spt_table = [None, *sorted({s for s in spt if s})]
-    spt_code = {s: k for k, s in enumerate(spt_table)}
+    spt_code = np.array([spt_table.index(s) if s else 0 for s in spt], dtype="<u2")
+    tag_code = np.array([TAGS.index(catalogue_tag(n)) for n in df.name], dtype="u1")
     primary = np.full(len(df), -1, dtype="<i4")
     for c, p in system_primary(df, ag).items():
         primary[c] = p
-    file_number = write_band_files(pos, bp_rp, ag, types, primary, planets_by_host, out_dir)
-    with open(out_dir / "search.bin", "wb") as f:
-        f.write(search_rank(pos, ag).astype("<u4").tobytes())
-        f.write(file_number.astype("<u2").tobytes())
-    with open(out_dir / "meta.bin", "wb") as f:
-        f.write(primary.tobytes())
-        f.write(np.array([spt_code[s] for s in spt], dtype="<u2").tobytes())
-        f.write(np.array([TAGS.index(catalogue_tag(n)) for n in df.name], dtype="u1").tobytes())
-    (out_dir / "gaia.bin").write_bytes(gaia.tobytes())
+    file_number, unit, manifest = file_objects(pos, ag, types, primary, planets_by_host)
+    order = np.lexsort((np.arange(len(df)), unit, file_number))
+    new_id = np.empty(len(df), int)
+    new_id[order] = np.arange(len(df))
+    primary = np.where(primary[order] >= 0, new_id[primary[order]], -1)
+    write_band_files(pos[order], bp_rp[order], ag[order], types[order], file_number[order], manifest, out_dir)
+    starts = label_shards(unit[order])
+    write_labels(gaia[order], primary, spt_code[order], tag_code[order], shown_names[order].tolist(), starts, out_dir)
+    keyed = lambda d: {int(new_id[i]): v for i, v in d.items()}
+    planets = keyed({i: [display_name(n) for n in names] for i, names in planets_by_host.items()})
+    rows = search_rows(shown_names[order].tolist(), keyed(alt_names), planets, search_rank(pos[order], ag[order]))
+    with open(out_dir / "search.json", "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, allow_nan=False)
     meta = {
         "count": len(df),
+        "radius": RADIUS_PC,
+        "sol": int(new_id[np.flatnonzero(sun)[0]]),
         "types": TYPES,
-        "name": shown_names,
         "spt_table": spt_table,
         "tag_table": TAGS,
-        "planets": {str(i): [display_name(n) for n in names] for i, names in planets_by_host.items()},
-        "orbits": {str(i): a for i, a in orbits_by_host.items()},
-        "alt": {str(i): names for i, names in alt_names.items()},
+        "labels": starts,
+        "planets": {str(i): names for i, names in planets.items()},
+        "orbits": {str(i): a for i, a in keyed(orbits_by_host).items()},
     }
-    with open(out_dir / "meta.json", "w") as f:
-        json.dump(meta, f, allow_nan=False)
+    with open(out_dir / "meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, allow_nan=False)
+    return order
 
 
 def main():
