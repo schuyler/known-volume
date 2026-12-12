@@ -124,8 +124,9 @@ result can be fetched first.
 The page draws every star, brown dwarf and white dwarf out to 100 pc, about
 305,000 points, in galactic coordinates with Sol at the origin.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
-keyboard, the arrow keys pan, Cmd- or Shift-arrows rotate 2° a press
-(Ctrl-arrows too, outside macOS), and Page Up/Down zoom; a notch of the scroll
+keyboard, holding an arrow key turns the view at a steady 60° a second
+(Cmd-arrows do nothing, since macOS loses the key's release while Cmd is
+down), and Page Up/Down zoom; a notch of the scroll
 wheel zooms about as much as a Page Up, and a trackpad pinch zooms at a quarter
 of the scroll rate. When a slider has focus, the arrow keys and Page Up/Down
 move the slider instead of the camera; click the sky to give them back. The
@@ -135,8 +136,8 @@ The scale bar at the bottom right shows a round length (in AU under a tenth of a
 light-year, light-years above) at the distance of whatever you're orbiting. In
 a window narrower than about 700 pixels it moves up above the search box.
 Double-click a point and the view glides over to orbit it, close enough to
-frame its system's circles or its planets' orbits (see below), whichever is
-bigger, or from 1 ly away if it has neither.
+frame its system's circles and the orbits of every member's planets (see
+below), or from 1 ly away if it has neither.
 A crosshair marks the object in the top box, and stays on it if you pan away.
 That object is always drawn, however faint, with at least the minimum
 brightness its companions get (see below). When the top box
@@ -177,9 +178,12 @@ like it appears beside the point, tied to it by a line, with the distance from
 the object in the top box; click empty sky to close it. Each box gives the
 name, then one line with "Variable" or "Binary" if the name comes from one of
 those catalogues, the spectral type in words with its class (or, failing that,
-the type unless it's an ordinary star), the absolute magnitude ("Mag", G or
-failing that V) and a rough distance (in AU under a tenth of a light-year), then
-any planets. Where several objects share a position, they're all listed.
+the type as well when it's not an ordinary star and the spectral type doesn't
+say so, as with a brown dwarf typed M9), the magnitude, G or failing that V, and
+a rough distance (in AU under a tenth of a light-year), then any planets. The
+top box gives the absolute magnitude ("Abs. mag."); the clicked object's box
+gives the apparent one ("Mag.") as seen from the object in the top box, so
+centred on α Cen, Sol shows as Mag. 0.2. (That's G; the familiar 0.5 is V.) Where several objects share a position, they're all listed.
 
 The spectral type reads like "Red dwarf (M3)" for M3.5V or "White dwarf (DA)"
 for DA1.2: a colour from the class letter (O and B blue, A white, F
@@ -210,8 +214,9 @@ of about 70,000 AU, against about 400 AU on the sky), so this way a pair shows
 up as a pair once you zoom in close. It does mean a companion's distance is its
 system's: Rigel Kentaurus and Toliman (α Cen A and B) sit at Proxima's 4.2 ly.
 
-Each companion gets a faint grey circle around the brightest member of its
-system, through the companion and facing Sol. Don't read it as the orbit: the
+While the top box shows any member of a system, each of its companions gets a
+faint grey circle around the system's brightest member, through the companion
+and facing Sol. Other systems' circles aren't drawn. Don't read it as the orbit: the
 database has no orbits for stars, only where they sit on the sky, so the circle
 is just the separation you'd see from here, and the real orbit is probably
 bigger and tilted. In a triple or bigger, every companion circles the brightest

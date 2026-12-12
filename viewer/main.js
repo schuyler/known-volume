@@ -27,7 +27,7 @@ const REBASE_FACTOR = 100; // keeps float32 rounding near the target to ~0.006 p
 const PLANET_TINT = [0.45, 0.85, 1.0];
 const HL_TINT = { bd: [1.0, 0.3, 0.9], wd: [0.4, 1.0, 0.4], host: PLANET_TINT };
 const vec3 = (t) => `vec3(${t.map((c) => c.toFixed(2)).join(", ")})`;
-const TRACK_SEGMENTS = 64;
+const TRACK_SEGMENTS = 256;
 const TRACK_MIN_PX = 2; // tracks smaller than this across would draw as stray dots
 const SCALE_MAX_PX = 120;
 const PICK_PX = 8;
@@ -41,7 +41,7 @@ const LABEL_OFFSET = 40; // px right and up from the object to the label's corne
 const BOX_RADIUS = 14; // matches --radius in index.html
 const ORIGIN = new THREE.Vector3();
 const MAX_INFLIGHT = 6; // a browser's per-host HTTP/1.1 connection limit
-const ROTATE_STEP = THREE.MathUtils.degToRad(2);
+const ROTATE_SPEED = THREE.MathUtils.degToRad(60); // per second, while an arrow is held
 const POLAR_EPS = 1e-6; // OrbitControls keeps the polar angle this far from the poles
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const NO_LIMIT = 1e9; // pc; the view range's "all", finite so it can go in a shader uniform
@@ -104,13 +104,15 @@ const trackVertex = `
   attribute vec3 centre;
   attribute vec3 axisU;
   attribute vec3 axisV;
+  attribute float sys; // a companion's primary; -1 for a planet
+  uniform float uSystem;
   uniform float uRange;
   uniform vec3 uCentre;
   uniform float uHalfHeight;
   void main() {
     float across = 2.0 * length(axisU) * projectionMatrix[1][1] * uHalfHeight
       / length((modelViewMatrix * vec4(centre, 1.0)).xyz);
-    if (length(centre - uCentre) > uRange || across < ${TRACK_MIN_PX.toFixed(1)}) {
+    if (length(centre - uCentre) > uRange || (sys >= 0.0 && sys != uSystem) || across < ${TRACK_MIN_PX.toFixed(1)}) {
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
       return;
     }
@@ -134,25 +136,34 @@ controls.maxDistance = 1000;
 controls.zoomSpeed = ZOOM_SPEED;
 // Capture phase, so it runs before OrbitControls' wheel listener on the canvas.
 addEventListener("wheel", (e) => { controls.zoomSpeed = e.ctrlKey ? PINCH_ZOOM_SPEED : ZOOM_SPEED; }, { capture: true });
-// Ctrl/Cmd/Shift+arrows rotate by ROTATE_STEP. OrbitControls' own key rotation is a full turn divided by the
-// canvas height in pixels (~0.3°), so this listener must be registered before listenToKeyEvents to pre-empt it.
+// Held arrows rotate the camera about the target in the render loop. macOS sends no keyup for a key released
+// while Cmd is down, so any Cmd keydown clears the set.
+const held = new Set();
 addEventListener("keydown", (e) => {
-  if (!(e.ctrlKey || e.metaKey || e.shiftKey) || !e.code.startsWith("Arrow")) return;
-  const arm = new THREE.Vector3().subVectors(camera.position, controls.target);
-  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
-    arm.applyAxisAngle(Z_AXIS, e.code === "ArrowLeft" ? -ROTATE_STEP : ROTATE_STEP);
-  } else {
-    const polar = Math.acos(arm.z / arm.length());
-    const next = THREE.MathUtils.clamp(polar + (e.code === "ArrowUp" ? -ROTATE_STEP : ROTATE_STEP),
-      POLAR_EPS, Math.PI - POLAR_EPS);
-    arm.applyAxisAngle(new THREE.Vector3().crossVectors(Z_AXIS, arm).normalize(), next - polar);
+  if (!e.code.startsWith("Arrow")) {
+    if (e.metaKey) held.clear();
+    return;
   }
+  e.preventDefault();
+  if (e.metaKey) held.clear();
+  else held.add(e.code);
+});
+addEventListener("keyup", (e) => held.delete(e.code));
+addEventListener("blur", () => held.clear());
+const arm = new THREE.Vector3();
+function rotateHeld(dt) {
+  const turn = ROTATE_SPEED * dt;
+  const dx = held.has("ArrowRight") - held.has("ArrowLeft");
+  const dy = held.has("ArrowDown") - held.has("ArrowUp");
+  if (!dx && !dy) return;
+  arm.subVectors(camera.position, controls.target);
+  arm.applyAxisAngle(Z_AXIS, dx * turn);
+  const polar = Math.acos(arm.z / arm.length());
+  const next = THREE.MathUtils.clamp(polar + dy * turn, POLAR_EPS, Math.PI - POLAR_EPS);
+  arm.applyAxisAngle(new THREE.Vector3().crossVectors(Z_AXIS, arm).normalize(), next - polar);
   camera.position.copy(controls.target).add(arm);
   controls.update();
-  e.preventDefault();
-  e.stopImmediatePropagation();
-});
-controls.listenToKeyEvents(window); // arrows pan
+}
 addEventListener("keydown", (e) => {
   if ((e.key !== "PageUp" && e.key !== "PageDown") || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
@@ -242,16 +253,19 @@ for (let k = 0; k < TRACK_SEGMENTS; k++) {
   unitCircle[3 * k + 1] = Math.sin(2 * Math.PI * k / TRACK_SEGMENTS);
 }
 const uHalfHeight = { value: innerHeight / 2 };
-function makeTracks(n, tint) {
+const uSystem = { value: -1 }; // primary of the centre object (or the centre itself); only its companion circles draw
+function makeTracks(sys, tint) {
+  const n = sys.length;
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(unitCircle, 3));
   for (const name of ["centre", "axisU", "axisV"]) {
     geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(3 * n), 3));
   }
+  geometry.setAttribute("sys", new THREE.InstancedBufferAttribute(Float32Array.from(sys), 1));
   const lines = new THREE.LineLoop(geometry, new THREE.ShaderMaterial({
     vertexShader: trackVertex,
     fragmentShader: trackFragment,
-    uniforms: { uRange: material.uniforms.uRange, uCentre, TRACK: material.uniforms.TRACK, uHalfHeight,
+    uniforms: { uRange: material.uniforms.uRange, uCentre, TRACK: material.uniforms.TRACK, uHalfHeight, uSystem,
       uTint: { value: new THREE.Vector3(...tint) } },
     depthWrite: false,
   }));
@@ -259,9 +273,9 @@ function makeTracks(n, tint) {
   scene.add(lines);
   return lines;
 }
-const tracks = makeTracks(companions.length, [1, 1, 1]);
+const tracks = makeTracks(companions.map(([, p]) => p), [1, 1, 1]);
 const planets = Object.entries(meta.orbits).flatMap(([h, as]) => as.map((a) => [Number(h), a * PC_PER_AU]));
-const planetTracks = makeTracks(planets.length, PLANET_TINT);
+const planetTracks = makeTracks(planets.map(() => -1), PLANET_TINT);
 const toCompanion = new THREE.Vector3();
 const primaryDir = new THREE.Vector3();
 const hostDir = new THREE.Vector3();
@@ -308,6 +322,7 @@ const separation = (a, b) => posOf(a, posA).distanceTo(posOf(b, posB));
 
 const sol = meta.name.indexOf("Sol");
 let centre = sol;
+uSystem.value = sol;
 const centrePos = new THREE.Vector3(); // absolute; Sol is at the origin
 let selected = -1;
 let pending = -1; // a chosen result whose file is still loading
@@ -405,8 +420,13 @@ function fillBox(box, i, ref, suffix) {
     const d = posOf(j, scratch).distanceTo(ref);
     const type = meta.types[typeCode[j]];
     const spt = meta.spt_table[sptCode[j]];
-    const second = [meta.tag_table[tagCode[j]], type === "star" || spt ? "" : type.replaceAll("_", " "), spt,
-      absG[j] < MISSING_ABS_G ? `Mag ${absG[j].toFixed(1).replace(/^-0\.0$/, "0.0")}` : "", d > 0 ? `${distText(d)} ${suffix}` : ""]
+    const typeWords = type.replaceAll("_", " ");
+    const mag = box === label ? absG[j] + 5 * Math.log10(d / 10) : absG[j];
+    const magText = absG[j] >= MISSING_ABS_G || (box === label && d === 0) ? ""
+      : `${box === label ? "Mag." : "Abs. mag."} ${mag.toFixed(1).replace(/^-0\.0$/, "0.0")}`;
+    const second = [meta.tag_table[tagCode[j]],
+      type === "star" || (spt ?? "").toLowerCase().includes(typeWords) ? "" : typeWords, spt,
+      magText, d > 0 ? `${distText(d)} ${suffix}` : ""]
       .filter(Boolean).join(" \u00b7 ");
     const entry = document.createElement("div");
     entry.className = "entry";
@@ -482,7 +502,8 @@ function viewDistance(i) {
   const p = primaryOf[i] >= 0 ? primaryOf[i] : i;
   const members = companionsOf.get(p);
   const systemRadius = members ? separation(i, p) + Math.max(...members.map((c) => separation(c, p))) : 0;
-  const radius = Math.max(systemRadius, ...(meta.orbits[i] ?? []).map((a) => a * PC_PER_AU));
+  const planetRadius = (m) => separation(i, m) + Math.max(0, ...(meta.orbits[m] ?? [])) * PC_PER_AU;
+  const radius = Math.max(systemRadius, ...[p, ...(members ?? [])].map(planetRadius));
   if (!radius) return VIEW_LY / LY_PER_PC;
   const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
   return Math.max(MIN_DISTANCE_PC, radius / (SYSTEM_FILL * tanHalfFov));
@@ -498,6 +519,7 @@ function markExempt() {
 }
 function goTo(i) {
   centre = i;
+  uSystem.value = primaryOf[i] >= 0 ? primaryOf[i] : i;
   selected = -1;
   pending = -1;
   posOf(i, centrePos);
@@ -772,7 +794,11 @@ function pump(needed) {
 
 addFile("layer", layerBuf, manifest.layer, [0, 0, 0]);
 
-renderer.setAnimationLoop(() => {
+let lastFrame = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  rotateHeld(dt);
   if (glide) {
     glide.t0 ??= performance.now();
     const t = Math.min((performance.now() - glide.t0) / GLIDE_MS, 1);

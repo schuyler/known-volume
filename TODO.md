@@ -18,12 +18,6 @@
   J243.9421+67.2075 and CWISE J161546.07+671227.4.
 - **Luhman 16 twice.** "WISE J1049-5319AB" and "Luhman 16" are the same
   system, 6.5 ly away, as two rows.
-- **Doubled spaces in names.** Main names keep SIMBAD's padding ("Wolf  489",
-  "CD-32  5613"); `display_name` should collapse spaces as the alternate
-  names already do.
-- **"wd" label.** G 203-47 B's spectral type is the literal "wd", which
-  `readable_spt` doesn't parse, so the label shows it raw; it should read
-  "White dwarf".
 - **Gaia IDs for 14 census objects.** Thirteen brown dwarfs and an M7 star in the
   census have no Gaia ID of their own and don't adopt the one on the
   UltracoolSheet row that names them (e.g. WISEPC J004928.48+044100.1), so
@@ -253,50 +247,25 @@
   drag, and a hop of a few AU would be over in a frame, so it may need a floor
   and a cap on the duration.
 
-- **Arrow keys rotate.** Plain arrows pan now (OrbitControls' key handling),
-  and only Ctrl/Cmd/Shift+arrows rotate, by a fixed 2° step per keypress.
-  Plain arrows should rotate instead.
-- **Smooth key rotation.** Rotation by key jumps a step per keypress, at the
-  keyboard's repeat rate. While an arrow is held, the camera should turn
-  continuously at a steady angular speed, starting on keydown and stopping on
-  keyup.
-
-- **Smoother planet circles.** Orbit circles are 64-segment polygons, so up
-  close to a large orbit, at the 0.05 AU minimum, the corners show.
-- **Frame a companion's planets.** Double-clicking a primary frames its
-  system's circles and its own planets, but not the planets of a companion,
-  which can reach past the companion's circle.
-- **Apparent magnitude in the label.** Both boxes show absolute G as "Mag".
-  The centre box should say "Abs. mag." and the click label should show
-  "Mag." as the apparent magnitude seen from the centre object, the point its
-  distance is already measured from, so you can see, say, how bright Sol is
-  from α Centauri (about 0.5). Leave it off where the distance is 0.
-- **Brown dwarf label.** The label shows the readable spectral type in place
-  of the object type, so BD+16 2708 Bb, a brown dwarf typed M9, reads only
-  "Red dwarf (M9)". Keep the type when the spectral type doesn't name it.
-
 - **Single stars with no magnitude.** 560 stars with no magnitude are
   neither planet hosts nor companions, so no highlight button covers them
   and they're drawn only when they're in the top box. You can reach one
   only by searching for its name. Some setting should draw them, so they
   can be found by browsing.
-- **Circles around undrawn companions.** A companion with no magnitude
-  isn't drawn unless its primary is in the top box, but its grey circle
-  still is, so the circle runs through an empty spot. The one planet host
-  with no magnitude gets planet circles around nothing when planet hosts are
-  off. The track shader should skip a circle whose companion or host isn't
-  drawn.
+- **Circles around undrawn companions.** Centred on one companion, a sibling
+  with no magnitude isn't drawn but its grey circle is, so the circle runs
+  through an empty spot (see the no-magnitude bullet under Planets as points).
+  The one planet host with no magnitude gets planet circles around nothing
+  when planet hosts are off. The track shader should skip a circle whose
+  companion or host isn't drawn.
 - **Highlight buttons on narrow screens.** On a phone the top box (top
   centre, up to 360 px wide) may overlap the highlight buttons at the top
   right. Untested; if it does, a media query could move them.
-- **Companion circles only for the centred system.** Every system's grey
-  companion circles draw all the time, wherever they're big enough to make
-  out. Only the system in the top box should get them. A fourth button,
-  "Multiple stars", beside the three highlight buttons, would bring back
-  every system's circles. Still to settle: whether it also tints the
-  members, like the other buttons. Planet circles aren't affected. This
-  overlaps System links below, and mostly settles Circles around undrawn
-  companions above.
+- **Multiple stars button.** Companion circles draw only for the system in
+  the top box. A fourth button, "Multiple stars", beside the three highlight
+  buttons, would bring back every system's circles. Still to settle: whether
+  it also tints the members, like the other buttons. This overlaps System
+  links below.
 - **Planets as points, and gaps in the circles.** Planets get no point of
   their own, only their cyan circle, and a companion sits on its grey circle
   where it's hard to pick out.

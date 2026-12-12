@@ -70,6 +70,7 @@ def display_name(name):
     name = LATIN_BAYER.sub(lambda m: m[1] + superscript(m[2]), name)
     if not name.startswith("Speedy"):  # "Speedy Mic" is BO Mic's nickname, not a designation
         name = CONSTELLATION.sub(lambda m: " " + GENITIVE[m[1]] + m[2], name)
+    name = " ".join(name.split())
     return "Sol" if name == "Sun" else re.sub(r"^(V\*|\*\*|\*) +", "", name)
 
 
@@ -84,7 +85,7 @@ def short_designation(name):
 def alternate_names(df, planets, members):
     """Row of df -> sorted alternate names and short forms, in display form, including its planets'; rows with none are left out."""
     src_names = members.groupby("object_id").src_name.agg(list)
-    shown = lambda n: " ".join(display_name(re.sub(r"^NAME ", "", n)).split())
+    shown = lambda n: display_name(re.sub(r"^NAME ", "", n))
 
     def names_of(oid, name, main, gj, hip):
         candidates = [*src_names.get(oid, []), main, gj, f"HIP {hip}" if pd.notna(hip) else None]
@@ -150,6 +151,8 @@ def spt_bp_rp(spt):
 def readable_spt(spt, abs_g):
     if not isinstance(spt, str):
         return None
+    if spt == "wd":
+        return "White dwarf"
     if spt.startswith("D"):
         return f"White dwarf ({spt[:2] if spt[1:2].isupper() else 'D'})"
     m = SPT_CLASS.search(spt)

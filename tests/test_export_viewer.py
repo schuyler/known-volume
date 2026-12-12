@@ -89,6 +89,7 @@ def test_roundtrip(frame, tmp_path):
     ("M3.5V", 10.0, "Red dwarf (M3)"),
     ("DA1.2", np.nan, "White dwarf (DA)"),
     ("D+", np.nan, "White dwarf (D)"),
+    ("wd", 0, "White dwarf"),
     ("K0III", 5.0, "Orange giant (K0)"),
     ("A0V", 1.0, "White main-sequence star (A0)"),
     ("B5V", -1.0, "Blue dwarf (B5)"),
@@ -133,6 +134,7 @@ def test_display_name():
     assert ev.display_name("[BFO2002] UMi 70502") == "[BFO2002] UMi 70502"
     assert ev.display_name("lambda Ori X-1") == "λ Ori X-1"
     assert ev.display_name("Speedy Mic") == "Speedy Mic"
+    assert ev.display_name("Wolf  489") == "Wolf 489"
     assert ev.display_name("Sun") == "Sol"
 
 
