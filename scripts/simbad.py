@@ -92,6 +92,21 @@ def gaia_records():
     return df[RECORD_COLS].drop_duplicates("gaia_dr3_id")
 
 
+def records_by_ident(names):
+    """name -> SIMBAD record for each identifier ("Gaia DR3 n", "HIP n") SIMBAD holds."""
+    names = sorted(set(names))
+    parts = []
+    for i in range(0, len(names), 1000):
+        in_list = ",".join(f"'{n}'" for n in names[i : i + 1000])
+        df = _tap(SELECT.replace("SELECT ", "SELECT i.id AS name, ", 1)
+                  + f"JOIN ident i ON i.oidref = b.oid WHERE i.id IN ({in_list})")
+        parts.append(_to_records(df).assign(name=df["name"]))
+        if i // 1000 % 100 == 0:
+            print(f"  records for {min(i + 1000, len(names))}/{len(names)} names", flush=True)
+    recs = pd.concat(parts, ignore_index=True)
+    return recs[["name"] + RECORD_COLS]
+
+
 def resolve_names(names):
     """name -> SIMBAD record for each name sim-script resolves; unresolved names are absent."""
     names = sorted({n for n in names if n})

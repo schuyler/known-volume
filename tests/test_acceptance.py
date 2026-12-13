@@ -75,10 +75,11 @@ def test_r6_hipparcos_census_zone(obj, mem):
 
 
 def test_r6_hipparcos_beyond_200pc(obj, mem):
-    # hip2007 rows all have Plx >= MIN_PLX, so a beyond_200pc drop needs another source's parallax
+    # inner hip2007 rows all have Plx >= MIN_PLX, so a beyond_200pc drop needs another source's parallax;
+    # the Gaia-keyed ones return as shell rows on their Gaia values
     b = set(mem.loc[(mem.src == "hip2007") & (mem.drop_reason == "beyond_200pc"), "object_id"])
     others = set(mem.loc[mem.object_id.isin(b) & (mem.src != "hip2007"), "object_id"])
-    assert b and b <= others and not b & set(obj.object_id)
+    assert b and b <= others and not b & set(obj.object_id[~obj.outer_shell])
 
 
 def test_r6_ucs_census_zone(obj, mem):
@@ -148,7 +149,7 @@ def test_r15_motion(obj, mem):
         sources.normalize_reyle(raw("reyle")),
         sources.normalize_kirk(raw("kirk"), raw("kirk_photdist")),
         sources.normalize_ucs(raw("ucs")),
-        sources.normalize_hip2007(raw("hip2007")),
+        sources.normalize_hip2007(raw("hip2007").query("Plx >= @merge.MIN_PLX")),
     ])
     live = mem[mem.object_id.notna() & mem.drop_reason.isna()]
     m = live[["src", "src_row", "object_id"]].merge(contribs, on=["src", "src_row"])
@@ -184,3 +185,43 @@ def test_r20_exceptions_cover_fallbacks(mem, exc):
     covered = set(zip(exc.src, exc.src_row))
     missing = [(s, r) for s, r in zip(keyed.src, keyed.src_row) if (s, r) not in covered]
     assert not missing, missing[:10]
+
+
+def test_r1c_outer_shell_flag(obj):
+    assert obj.outer_shell.dtype == bool
+    assert (obj.outer_shell == (obj.distance_pc > merge.R_PC)).all()
+
+
+def test_r1c_shell_rule(obj, mem):
+    shell = obj[obj.outer_shell]
+    g = shell[shell.object_id.str.startswith("gaia:")]
+    assert merge.in_shells(g.parallax, g.gmag - 1e-9).all()  # G_eff is computed server-side
+    assert shell.object_id.isin(set(mem.object_id[mem.drop_reason.isna()])).all()
+
+
+def test_r1c_naked_eye(obj):
+    o = obj.set_index("object_id")
+    for name in ("Rigel", "Deneb"):
+        r = obj[obj.name == name]
+        assert len(r) == 1 and r.outer_shell.iloc[0] and r.parallax_src.iloc[0] == "hip2007", name
+    for key in ("simbad:* alf UMi", "simbad:* alf Ori", "simbad:* alf Sco", "simbad:* alf Car"):
+        assert not o.loc[key, "outer_shell"], key
+
+
+def test_r1c_simbad_names(obj):
+    recs = pd.read_parquet(max((ROOT / "data" / "raw").glob("simbad_shell_*.parquet"), key=lambda f: f.stat().st_mtime))
+    recs["want"] = recs.common_name.fillna(recs.main_id)
+    by_name = recs.drop_duplicates("name").set_index("name").want
+    by_main = recs.drop_duplicates("main_id").set_index("main_id").want
+    shell = obj[obj.outer_shell]
+    gaia = shell.object_id.str.startswith("gaia:")
+    want = pd.concat([("Gaia DR3 " + shell.object_id[gaia].str[5:]).map(by_name),
+                      shell.object_id[~gaia].str[7:].map(by_main)])
+    want = want[want.notna()]
+    assert len(want) and (shell.name[want.index] == want).all()
+
+
+def test_r1c_no_inner_duplicates(obj):
+    inner, shell = obj[~obj.outer_shell], obj[obj.outer_shell]
+    assert not set(shell.gaia_dr3_id.dropna()) & set(inner.gaia_dr3_id.dropna())
+    assert not set(shell.hip.dropna()) & set(inner.hip.dropna())

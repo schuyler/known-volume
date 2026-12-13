@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from merge import BAND_MAX_PLX, MIN_PLX, component_of, make_contribs
+from merge import BAND_MAX_PLX, MIN_PLX, R_PC, SHELLS, component_of, make_contribs
 
 RAW = Path("data/raw")
 VIZIER_SERVER = "vizier.cfa.harvard.edu"
@@ -160,6 +160,37 @@ def fetch_gaia_band():
     bins = zip(BAND_EDGES, BAND_EDGES[1:])
     return pd.concat([cached(f"gaia_band_{lo}_{hi}", lambda lo=lo, hi=hi: _gavo_band(lo, hi)) for lo, hi in bins],
                      ignore_index=True)
+
+
+def _gaia_async(query):
+    from astroquery.gaia import Gaia
+
+    Gaia.login(credentials_file=".gaia-credentials")
+    Gaia.ROW_LIMIT = -1
+    return Gaia.launch_job_async(query, dump_to_file=False).get_results().to_pandas()
+
+
+def shell_where():
+    r_in, parts = float(R_PC), []
+    for r_out, mag in SHELLS:
+        lo = "" if np.isinf(r_out) else f"g.parallax >= 1000.0/{r_out} AND "
+        parts.append(f"({lo}g.parallax < 1000.0/{r_in} AND "
+                     f"g.phot_g_mean_mag + 5*LOG10(1 - {R_PC / 1000}*g.parallax) <= {mag})")
+        r_in = r_out
+    # the G < 6.5 exemption keeps naked-eye stars whose fidelity is low
+    return (f"g.parallax < {MIN_PLX} AND g.parallax_over_error >= 5 AND "
+            f"(s.fidelity_v2 > 0.5 OR g.phot_g_mean_mag < 6.5) AND ({' OR '.join(parts)})")
+
+
+def fetch_gaia_shells():
+    q = (f"SELECT {BAND_COLS} FROM gaiadr3.gaia_source AS g "
+         f"JOIN external.gaiaedr3_spurious AS s ON s.source_id = g.source_id WHERE {shell_where()}")
+    return cached_by_content("gaia_shells", [shell_where()], lambda: _gaia_async(q))
+
+
+def fetch_hip2_neighbours():
+    return cached("hip2_neighbours", lambda: _gaia_async(
+        "SELECT original_ext_source_id AS hip, source_id FROM gaiadr3.hipparcos2_best_neighbour"))
 
 
 # ---- normalizers ---------------------------------------------------------------------------------
@@ -316,7 +347,7 @@ def normalize_ucs(raw):
 
 
 def normalize_hip2007(raw):
-    h = raw[raw.Plx >= MIN_PLX].reset_index(drop=True)
+    h = raw.reset_index(drop=True)
     d = pd.DataFrame({
         "src_row": h.HIP.astype(str), "src_name": "HIP " + h.HIP.astype(str),
         "lookup_name": "HIP " + h.HIP.astype(str), "hip": h.HIP.astype("Int64"),
