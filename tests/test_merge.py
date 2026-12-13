@@ -466,3 +466,64 @@ def test_derive_type_simbad_candidates():
                          "_planet_flag": False, "_planet_src": None, "_reyle_hint": None, "_wdprob": np.nan})
     out = merge.derive_type(rows)
     assert out[["type", "type_src"]].values.tolist() == [["white_dwarf", "simbad"], ["star", "default"]]
+
+
+def test_in_shells():
+    def eff(plx, g_eff):  # the magnitude whose shell-effective magnitude is g_eff
+        return g_eff - 5 * np.log10(1 - plx / merge.MIN_PLX)
+
+    plx = np.array([4.5, 4.5, 4.0, 4.0, 5.0, 6.0, 0.0, -1.0])
+    mag = np.array([eff(4.5, 14.99), eff(4.5, 15.01), eff(4.0, 7.49), eff(4.0, 7.51), 1.0, 1.0, 1.0, 1.0])
+    assert merge.in_shells(plx, mag).tolist() == [True, False, True, False, False, False, False, False]
+
+
+def _hip_raw(rows):
+    return pd.DataFrame([dict(HIP=h, Plx=plx, e_Plx=e, Hpmag=hp) for h, plx, e, hp in rows])
+
+
+def test_hipparcos_candidates():
+    # all at 4.5 mas (222 pc), shell limit 15: Hp 8 passes, Hp 25 fails
+    raw = _hip_raw([(1, 4.5, 0.5, 8.0), (2, 4.5, 0.5, 8.0), (3, 4.5, 0.5, 8.0), (4, 4.5, 0.5, 8.0),
+                    (5, 4.5, 0.5, 8.0), (6, 4.5, 1.0, 8.0), (7, 4.5, 0.5, 25.0)])
+    neighbours = pd.DataFrame({"hip": [3, 4], "source_id": [100, 200]})
+    gaia = pd.DataFrame({"own_gaia_id": pd.array([100], dtype="Int64")})
+    inner = pd.DataFrame({"hip": pd.array([2], dtype="Int64"), "gaia_dr3_id": pd.array([200], dtype="Int64")})
+    assert merge.hipparcos_candidates(raw, neighbours, gaia, inner).HIP.tolist() == [1, 5]
+
+
+def test_shell_objects():
+    def gaia_row(sid):
+        return dict(source_id=sid, ra=1.0, dec=1.0, ra_error=0.1, dec_error=0.1, parallax=4.5,
+                    parallax_error=0.1, pmra=0.0, pmdec=0.0, pmra_error=0.1, pmdec_error=0.1,
+                    radial_velocity=np.nan, radial_velocity_error=np.nan, phot_g_mean_mag=12.0, bp_rp=1.0)
+
+    def hip_row(h):
+        return dict(HIP=h, RArad=2.0, DErad=2.0, e_RArad=1.0, e_DErad=1.0, Plx=4.5, e_Plx=0.5, pmRA=0.0, pmDE=0.0,
+                    e_pmRA=1.0, e_pmDE=1.0)
+
+    gaia = sources.normalize_gaia_dr3(pd.DataFrame([gaia_row(s) for s in (1, 2, 3, 4, 5, 6)]))
+    hip = sources.normalize_hip2007(pd.DataFrame([hip_row(h) for h in (40, 41, 42)]))
+    records = resolved(
+        rec("Gaia DR3 3", "HD 3", g=3, hip=30),
+        rec("Gaia DR3 4", "LP 4", g=4, otype="WD*"),
+        rec("Gaia DR3 5", "HD 5", g=5, common_name="Bar"),
+        rec("HIP 40", "HD 40", g=5),
+        rec("HIP 42", "HD 42", hip=42, g=42),
+    )
+    neighbours = pd.DataFrame({"hip": [20, 30], "source_id": [2, 3]})
+    inner = pd.DataFrame({"gaia_dr3_id": pd.array([1, None, 99], dtype="Int64"),
+                          "hip": pd.array([None, 20, 30], dtype="Int64")})
+    c, o = merge.shell_objects(gaia, hip, records, neighbours, inner)
+
+    assert c.set_index("src_row").drop_reason.dropna().to_dict() == {
+        "1": "shell_inner_duplicate", "2": "shell_inner_duplicate", "40": "shell_gaia_duplicate",
+        "41": "no_simbad_record"}
+    o = o.set_index("object_id")
+    assert sorted(o.index) == ["gaia:3", "gaia:4", "gaia:5", "gaia:6", "simbad:HD 42"]
+    assert pd.isna(o.loc["gaia:3", "hip"]) and o.loc["simbad:HD 42", "hip"] == 42
+    assert o.name.to_dict() == {"gaia:3": "HD 3", "gaia:4": "LP 4", "gaia:5": "Bar", "gaia:6": "Gaia DR3 6",
+                                "simbad:HD 42": "HD 42"}
+    assert o.loc["gaia:4", "type"] == "white_dwarf" and o.loc["gaia:5", "type"] == "star"
+    assert o.loc["gaia:4", "type_src"] == "simbad" and o.loc["gaia:6", "parallax_src"] == "gaia_dr3"
+    assert o.loc["simbad:HD 42", "parallax_src"] == "hip2007"
+    assert (o.system_id == o.index).all() and o.outer_shell.all()

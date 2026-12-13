@@ -29,6 +29,7 @@ def main():
     gcns_pairs, elbadry = sources.fetch_gcns_pairs(), sources.fetch_elbadry()
     bulk = sources.cached("simbad_5mas", simbad.gaia_records)
     gcns = sources.normalize_gcns(sources.fetch_gcns())
+    hip2007 = sources.fetch_hip2007()
     band = sources.fetch_gaia_band()
     band = sources.normalize_gaia_dr3(band.assign(bp_rp=band.phot_bp_mean_mag - band.phot_rp_mean_mag))
     band = band[~band.own_gaia_id.isin(set(gcns.own_gaia_id))]  # GCNS alone decides its members
@@ -39,7 +40,7 @@ def main():
         sources.normalize_reyle(sources.fetch_reyle()),
         sources.normalize_kirk(sources.fetch_kirk(), sources.fetch_kirk_photdist()),
         sources.normalize_ucs(sources.fetch_ucs()),
-        sources.normalize_hip2007(sources.fetch_hip2007()),
+        sources.normalize_hip2007(hip2007[hip2007.Plx >= merge.MIN_PLX]),
     ], ignore_index=True)
 
     log("resolving names in SIMBAD")
@@ -77,7 +78,8 @@ def main():
     contribs = pd.concat([contribs, gaia], ignore_index=True)
 
     log("pair entries")
-    kids = simbad.children(records.loc[records.object_id.str.startswith("simbad:"), "oid"])
+    oids = sorted({int(o) for o in records.loc[records.object_id.str.startswith("simbad:"), "oid"]})
+    kids = sources.cached_by_content("children", oids, lambda: simbad.children(oids))
     contribs, child_pairs, kept = merge.drop_pair_entries(contribs, kids, records)
 
     log("select values")
@@ -101,6 +103,17 @@ def main():
 
     exc = merge.exceptions(contribs, notes, links, kept)
 
+    log("outer shells")
+    shells = sources.fetch_gaia_shells()
+    shells = sources.normalize_gaia_dr3(shells.assign(bp_rp=shells.phot_bp_mean_mag - shells.phot_rp_mean_mag))
+    neighbours = sources.fetch_hip2_neighbours()
+    hip_shell = sources.normalize_hip2007(merge.hipparcos_candidates(hip2007, neighbours, shells, objects))
+    shell_names = list(shells.src_name) + list(hip_shell.lookup_name)
+    shell_records = sources.cached_by_content("simbad_shell", shell_names, lambda: simbad.records_by_ident(shell_names))
+    shell_contribs, shell_rows = merge.shell_objects(shells, hip_shell, shell_records, neighbours, objects)
+    contribs = pd.concat([contribs, shell_contribs], ignore_index=True)
+    objects = pd.concat([objects.assign(outer_shell=False), shell_rows], ignore_index=True)
+
     planet_of = objects.dropna(subset=["_pl_name"]).set_index("_pl_name").object_id
     planet_ids = nasa.pl_name.map(planet_of)
     members = pd.concat([
@@ -110,7 +123,7 @@ def main():
                       "drop_reason": planet_ids.isna().map({True: "host_not_included", False: None})}),
     ], ignore_index=True)
 
-    out = objects[merge.OUTPUT_COLS].astype({"gaia_dr3_id": "Int64", "hip": "Int64"})
+    out = objects[merge.OUTPUT_COLS].astype({"gaia_dr3_id": "Int64", "hip": "Int64", "outer_shell": bool})
     out.to_parquet(f"{OUT}.parquet", index=False)
     members.to_parquet(f"{OUT}_members.parquet", index=False)
     exc.to_parquet(f"{OUT}_exceptions.parquet", index=False)
@@ -118,6 +131,7 @@ def main():
         for table, df in (("objects", out), ("members", members), ("exceptions", exc)):
             con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
     log(f"objects: {len(out)}\n{out.type.value_counts().to_string()}")
+    log(f"outer shell rows by parallax_src:\n{out[out.outer_shell].parallax_src.value_counts().to_string()}")
     log(f"members drop_reason:\n{members.drop_reason.value_counts(dropna=False).to_string()}")
     log(f"exceptions:\n{exc.category.value_counts().to_string()}")
 

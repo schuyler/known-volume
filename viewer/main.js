@@ -194,6 +194,9 @@ const [manifest, meta, layerBuf] = await Promise.all([
   fetch(DATA + "bands/layer.bin").then((r) => r.arrayBuffer()),
 ]);
 const N = meta.count;
+camera.far = meta.extent + meta.radius;
+// The target may stray this far past the volume: a turn toward a shell star keeps its target 1 pc beyond the sphere.
+controls.maxTargetRadius = meta.radius + 1.001;
 
 // Per object, filled as its file loads (slot is -1 until then).
 const slot = new Int32Array(N).fill(-1); // index into files
@@ -383,7 +386,8 @@ function addShard(s, buf) {
     primary: new Int32Array(buf, 8 * n, n),
     spt: new Uint16Array(buf, 12 * n, n),
     tag: new Uint8Array(buf, 14 * n, n),
-    names: new TextDecoder().decode(new Uint8Array(buf, 15 * n)).split("\n"),
+    shell: new Uint8Array(buf, 15 * n, n),
+    names: new TextDecoder().decode(new Uint8Array(buf, 16 * n)).split("\n"),
   };
   shards.set(s, shard);
   shard.primary.forEach((p, k) => {
@@ -398,6 +402,9 @@ function addShard(s, buf) {
   if (selected >= 0 && shardOf(selected) === s) fillLabel();
   tryPending();
 }
+
+// Every caller runs after the id's shard is in.
+const isShell = (id) => shards.get(shardOf(id)).shell[id - meta.labels[shardOf(id)]] === 1;
 
 function distText(pc) {
   const ly = pc * LY_PER_PC;
@@ -472,8 +479,8 @@ function pick(event) {
   raycaster.setFromCamera(ndc, camera);
   const px = Math.max(PICK_PX, settings.STAR_PX * settings.GLOW / 2);
   const tolerance = px * THREE.MathUtils.degToRad(camera.fov) / rect.height;
-  // World radius wide enough for the farthest point in the volume; the angular filter does the real work.
-  raycaster.params.Points.threshold = tolerance * (camera.position.length() + meta.radius);
+  // World radius wide enough for the farthest object; the angular filter does the real work.
+  raycaster.params.Points.threshold = tolerance * (camera.position.length() + meta.extent);
   const score = (h) => h.distanceToRay / h.distance;
   const hits = raycaster.intersectObjects(files.map((f) => f.points))
     .map((h) => ({ ...h, id: h.object.userData.ids[h.index] }))
@@ -502,8 +509,11 @@ function tryPending() {
   if (slot[pending] >= 0 && shards.has(shardOf(pending))) goTo(pending);
 }
 let glide = null;
+let turn = null; // the camera's view turning toward a shell star; the camera doesn't move
 const ease = (t) => t * t * (3 - 2 * t);
 const step = new THREE.Vector3();
+const turnDir = new THREE.Vector3();
+const turnStep = new THREE.Quaternion();
 const offset = new THREE.Vector3();
 // Camera distance that frames i's system (its tracks around the primary) or its planets' orbits, whichever is
 // larger, with margin; VIEW_LY for an object with neither.
@@ -554,13 +564,25 @@ function goTo(i) {
   posOf(i, centrePos);
   uCentre.value.copy(centrePos).sub(origin);
   setSystem();
-  glide = {
-    delta: centrePos.clone().sub(controls.target),
-    r0: camera.position.distanceTo(controls.target),
-    r1: viewDistance(i),
-    t0: null, // starting the clock in goTo would move the camera before the first glide frame renders
-    e: 0,
-  };
+  glide = turn = null;
+  if (isShell(i)) {
+    const from = controls.target.clone().sub(camera.position);
+    const to = centrePos.clone().sub(camera.position).normalize();
+    turn = {
+      from: from.clone().normalize(),
+      rotation: new THREE.Quaternion().setFromUnitVectors(from.clone().normalize(), to),
+      r: from.length(),
+      t0: null,
+    };
+  } else {
+    glide = {
+      delta: centrePos.clone().sub(controls.target),
+      r0: camera.position.distanceTo(controls.target),
+      r1: viewDistance(i),
+      t0: null, // starting the clock in goTo would move the camera before the first glide frame renders
+      e: 0,
+    };
+  }
   fillBox(centreBox, centre, ORIGIN, "from Sol");
   clearSearch();
 }
@@ -828,7 +850,20 @@ let lastFrame = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
-  rotateHeld(dt);
+  // OrbitControls moves the camera between frames; a turn must start from the clamped position.
+  if (camera.position.length() > meta.radius) camera.position.setLength(meta.radius);
+  if (!turn) rotateHeld(dt);
+  if (turn) {
+    turn.t0 ??= performance.now();
+    const t = Math.min((performance.now() - turn.t0) / GLIDE_MS, 1);
+    const dir = turnDir.copy(turn.from).applyQuaternion(turnStep.identity().slerp(turn.rotation, ease(t)));
+    // Distance along dir from the camera to the sphere; the target stays within 1 pc of it.
+    const b = camera.position.dot(dir);
+    const s = Math.sqrt(Math.max(b * b - camera.position.lengthSq() + meta.radius ** 2, 0)) - b;
+    controls.target.copy(camera.position).addScaledVector(dir, Math.min(turn.r, s + 1));
+    controls.update();
+    if (t === 1) turn = null;
+  }
   if (glide) {
     glide.t0 ??= performance.now();
     const t = Math.min((performance.now() - glide.t0) / GLIDE_MS, 1);
@@ -842,6 +877,7 @@ renderer.setAnimationLoop((now) => {
     glide.e = e;
     if (t === 1) glide = null;
   }
+  if (camera.position.length() > meta.radius) camera.position.setLength(meta.radius);
   pump(neededFiles(camera.position, centrePos, settings.M_LIM, range));
   const targetDist = camera.position.distanceTo(controls.target);
   if (origin.distanceTo(controls.target) > REBASE_FACTOR * targetDist) rebase(controls.target);

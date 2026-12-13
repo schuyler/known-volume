@@ -1,4 +1,7 @@
-"""Export the 200 pc objects to viewer/data/ for the browser viewer."""
+"""Export the objects to viewer/data/ for the browser viewer.
+
+Rows beyond the complete volume (outer_shell) are filed in the bands like any star, never in the layer
+unless they have no magnitude, and flagged in the label shards."""
 import json
 import re
 import shutil
@@ -114,7 +117,7 @@ def catalogue_tag(name):
 def load_objects(parquet_path):
     df = pd.read_parquet(parquet_path)
     planets = df[df.type == "planet"]
-    objs = df[(df.type != "planet") & (df.distance_pc <= RADIUS_PC)].reset_index(drop=True)
+    objs = df[df.type != "planet"].reset_index(drop=True)
     index_of = {oid: i for i, oid in enumerate(objs.object_id)}
     planets_by_host = {}
     for host, name in zip(planets.host_id, planets.name):
@@ -242,14 +245,14 @@ def filing_units(pos, primary):
             return label
 
 
-def file_objects(pos, ag, types, primary, hosts):
+def file_objects(pos, ag, types, primary, hosts, shell):
     """Assign each object to the layer or a band file, each filing unit whole.
 
     Returns (file number per object: 0 is the layer, then the band files in manifest order;
     filing unit per object; manifest)."""
     n = len(pos)
     unit = filing_units(pos, primary)
-    layer = (types != 0) | np.isnan(ag)
+    layer = ((types != 0) & ~shell) | np.isnan(ag)
     layer[list(hosts)] = True
     in_layer = np.zeros(n, bool)
     np.logical_or.at(in_layer, unit, layer)
@@ -310,7 +313,7 @@ def label_shards(unit):
     return starts
 
 
-def write_labels(gaia, primary, spt_code, tag_code, names, starts, out_dir):
+def write_labels(gaia, primary, spt_code, tag_code, shell, names, starts, out_dir):
     """Write out_dir/labels/<s>.bin per shard; every argument is indexed by id, names are "" for Gaia DR3 objects."""
     labels_dir = out_dir / "labels"
     shutil.rmtree(labels_dir, ignore_errors=True)
@@ -322,6 +325,7 @@ def write_labels(gaia, primary, spt_code, tag_code, names, starts, out_dir):
             f.write(primary[a:b].astype("<i4").tobytes())
             f.write(spt_code[a:b].astype("<u2").tobytes())
             f.write(tag_code[a:b].astype("u1").tobytes())
+            f.write(shell[a:b].astype("u1").tobytes())
             f.write("\n".join(names[a:b]).encode())
 
 
@@ -358,14 +362,15 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     primary = np.full(len(df), -1, dtype="<i4")
     for c, p in system_primary(df, ag).items():
         primary[c] = p
-    file_number, unit, manifest = file_objects(pos, ag, types, primary, planets_by_host)
+    shell = df.outer_shell.to_numpy(bool)
+    file_number, unit, manifest = file_objects(pos, ag, types, primary, planets_by_host, shell)
     order = np.lexsort((np.arange(len(df)), unit, file_number))
     new_id = np.empty(len(df), int)
     new_id[order] = np.arange(len(df))
     primary = np.where(primary[order] >= 0, new_id[primary[order]], -1)
     write_band_files(pos[order], bp_rp[order], ag[order], types[order], file_number[order], manifest, out_dir)
     starts = label_shards(unit[order])
-    write_labels(gaia[order], primary, spt_code[order], tag_code[order], shown_names[order].tolist(), starts, out_dir)
+    write_labels(gaia[order], primary, spt_code[order], tag_code[order], shell[order], shown_names[order].tolist(), starts, out_dir)
     keyed = lambda d: {int(new_id[i]): v for i, v in d.items()}
     planets = keyed({i: [display_name(n) for n in names] for i, names in planets_by_host.items()})
     rows = search_rows(shown_names[order].tolist(), keyed(alt_names), planets, search_rank(pos[order], ag[order]))
@@ -374,6 +379,7 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     meta = {
         "count": len(df),
         "radius": RADIUS_PC,
+        "extent": int(np.ceil(dist.max())),
         "sol": int(new_id[np.flatnonzero(sun)[0]]),
         "types": TYPES,
         "spt_table": spt_table,

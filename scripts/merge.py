@@ -24,6 +24,7 @@ CENSUS = ("reyle:", "kirk:")
 ZONE_RADIUS = 120.0  # arcsec: measured duplicates lie within 62" of the row they repeat, real omissions 236"+ from any row
 R_PC = 200
 MIN_PLX = 1000 / R_PC
+SHELLS = [(240.0, 15.0), (np.inf, 7.5)]  # (outer radius pc, limiting magnitude); the inner edge is R_PC
 BAND_MAX_PLX = 10  # the Gaia band stops here; GCNS decides inside 100 pc
 HIP2007_REF = "2007A&A...474..653V"
 
@@ -40,7 +41,7 @@ OUTPUT_COLS = [
     "radec_src", "radec_ref", "parallax", "parallax_error", "parallax_src", "parallax_ref",
     "distance_pc", "distance_src", "distance_ref", "pmra", "pmdec", "pmra_error", "pmdec_error",
     "pm_src", "pm_ref", "rv", "rv_error", "rv_src", "rv_ref", "gmag", "bp_rp", "gmag_src", "vmag",
-    "vmag_src", "spt", "spt_src", "spt_ref", "gaia_dr3_id", "hip", "gj", "simbad_main_id",
+    "vmag_src", "spt", "spt_src", "spt_ref", "gaia_dr3_id", "hip", "gj", "simbad_main_id", "outer_shell",
 ] + [c for e in ELEMENTS for c in (f"orb_{e}", f"orb_{e}_src", f"orb_{e}_ref")]
 
 
@@ -537,6 +538,67 @@ def include(objects):
     drop = reason.notna()
     return objects[~drop].copy(), pd.DataFrame(
         {"object_id": objects.loc[drop, "object_id"], "drop_reason": reason[drop]})
+
+
+# ---- outer shells --------------------------------------------------------------------------------
+
+
+def shell_limit(parallax):
+    """The limiting magnitude of the shell each parallax (mas) falls in; NaN inside R_PC."""
+    plx = np.asarray(parallax, dtype=float)
+    limit = np.full(plx.shape, np.nan)
+    r_in = R_PC
+    for r_out, mag in SHELLS:
+        limit[(plx >= 1000 / r_out) & (plx < 1000 / r_in)] = mag
+        r_in = r_out
+    return limit
+
+
+def in_shells(parallax, mag):
+    """Would a star of this magnitude reach its shell's limit from the nearest point of the volume?"""
+    plx, mag = np.asarray(parallax, dtype=float), np.asarray(mag, dtype=float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        eff = mag + 5 * np.log10(1 - plx / MIN_PLX)
+        return (plx > 0) & (plx < MIN_PLX) & (eff <= shell_limit(plx))
+
+
+def hipparcos_candidates(raw, neighbours, gaia, inner):
+    """Raw Hipparcos rows that enter the shells on Hipparcos astrometry: those no inner row or shell
+    Gaia row already stands for."""
+    h = raw[(raw.Plx / raw.e_Plx >= 5) & in_shells(raw.Plx, raw.Hpmag)]
+    h = h[~h.HIP.isin(inner.hip.dropna().astype("int64"))]
+    seen = set(gaia.own_gaia_id.dropna().astype("int64")) | set(inner.gaia_dr3_id.dropna().astype("int64"))
+    return h[~h.HIP.isin(neighbours.hip[neighbours.source_id.isin(seen)])]
+
+
+def shell_objects(gaia, hip, records, neighbours, inner):
+    """Contributions and objects for the shell stars. records: SIMBAD records by name ("Gaia DR3 n",
+    "HIP n"); neighbours: Hipparcos -> Gaia best neighbour; inner: the 200 pc objects."""
+    held = inner.hip[inner.gaia_dr3_id.isna()].dropna().astype("int64")
+    dup = set(inner.gaia_dr3_id.dropna().astype("int64")) | set(neighbours.source_id[neighbours.hip.isin(held)])
+    g = gaia.assign(object_id="gaia:" + gaia.src_row, drop_reason=None)
+    g.loc[g.own_gaia_id.isin(dup), "drop_reason"] = "shell_inner_duplicate"
+
+    rec = _records(records)
+    r = rec.reindex(hip.lookup_name)
+    h = hip.assign(object_id=("simbad:" + r.main_id).values, drop_reason=None)
+    h.loc[r.gaia_dr3_id.isin(set(gaia.own_gaia_id)).values, "drop_reason"] = "shell_gaia_duplicate"
+    h.loc[r.main_id.isna().values, "drop_reason"] = "no_simbad_record"
+
+    c = pd.concat([g, h], ignore_index=True)
+    c["id_gaia"] = pd.array([None] * len(c), dtype="Int64")
+    c["id_hip"] = pd.array([None] * len(c), dtype="Int64")
+    c["id_simbad"] = pd.Series([None] * len(c), dtype=object)
+    c["gaia_adopted"] = False
+    live = c[c.drop_reason.isna()]
+    named = pd.DataFrame({"name": live.lookup_name.fillna(live.src_name), "object_id": live.object_id})
+    per_object = named.merge(records.drop_duplicates("name"), on="name").drop(columns="name")
+
+    o = derive_type(select_values(c, per_object))
+    o["hip"] = o.hip.where(~o.hip.isin(inner.hip.dropna().astype("int64")))
+    o["system_id"] = o.object_id
+    o["outer_shell"] = True
+    return c, o
 
 
 def sun_row():

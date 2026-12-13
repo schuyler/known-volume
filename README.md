@@ -1,7 +1,9 @@
 # known-volume
 
 It builds a database of the known stars, brown dwarfs, white dwarfs and
-exoplanets within 200 parsecs of the Sun, one row per object.
+exoplanets within 200 parsecs of the Sun, one row per object, plus the stars
+beyond 200 pc bright enough to be seen from inside that sphere, flagged as
+such.
 
 The point is exploring and visualizing the local neighbourhood, not doing
 population statistics. Every measured value records the catalogue it came
@@ -18,14 +20,17 @@ uv run python scripts/build_volume.py
 
 That writes four files to `db/`:
 
-- `known_volume_200pc.parquet`: the objects, 2.1 million rows (2,018,850
-  stars, 87,522 white dwarfs, 2,426 planets and 1,610 brown dwarfs), 285 MB
+- `known_volume_200pc.parquet`: the objects, 3.4 million rows (3,317,067
+  stars, 108,154 white dwarfs, 2,426 planets and 1,611 brown dwarfs), 478 MB.
+  2,110,408 of them lie within 200 pc (2,018,850 stars, 87,522 white dwarfs,
+  2,426 planets and 1,610 brown dwarfs) and 1,318,850 beyond it, with
+  `outer_shell` true (1,298,217 stars, 20,632 white dwarfs and a brown dwarf)
 - `known_volume_200pc_members.parquet`: every source row considered, which
   object it ended up in, and why it was dropped if it was
 - `known_volume_200pc_exceptions.parquet`: catalogue conflicts the build
   couldn't settle on its own, for a human to look at
 - `known_volume_200pc.duckdb`: the same three tables as `objects`,
-  `members` and `exceptions`, 737 MB
+  `members` and `exceptions`, 1.2 GB
 
 ```
 uv run python -c "import duckdb; print(duckdb.connect('db/known_volume_200pc.duckdb').sql(
@@ -36,22 +41,32 @@ uv run python -c "import duckdb; print(duckdb.connect('db/known_volume_200pc.duc
 matches the Python package's.)
 
 Raw catalogue downloads are cached under `data/raw/`; delete a file there to
-refetch it. That covers the bulk SIMBAD table, and also the SIMBAD name
-lookups and the Gaia by-ID query, whose file names end in a hash of what they
-asked for, so a build whose inputs change fetches them afresh (and leaves the
-old file behind for you to delete). Only SIMBAD's hierarchy query runs on
-every build. With everything cached, a rebuild takes about 20 minutes and
-sends nothing to GAVO or the Gaia archive.
+refetch it. That covers the bulk SIMBAD table, and also the SIMBAD name and
+hierarchy lookups (`resolved_*`, `children_*`), the Gaia by-ID query, the
+outer shells' Gaia rows (`gaia_shells_*`) and their SIMBAD records
+(`simbad_shell_*`), whose file names end in a hash of what they asked for, so
+a build whose inputs change fetches them afresh (and leaves the old file
+behind for you to delete). `hip2_neighbours.parquet` is Gaia's table of which
+Gaia source each Hipparcos star is. With everything cached, a rebuild takes
+about 19 minutes and sends nothing to any archive.
 
 The Gaia rows beyond 100 pc (see How it works) come from the
 [GAVO Data Center](https://dc.g-vo.org/)'s TAP service in five parallax bins,
 cached as `data/raw/gaia_band_<lo>_<hi>.parquet`. Fetching them is most of a
-cold build. On a quiet night it took about an hour and a half, but GAVO runs
+cold build of the 200 pc volume. On a quiet night it took about an hour and a half, but GAVO runs
 jobs in a queue shared with everyone else, and one bin once sat there for over
 five hours. The build checks each job every 10 minutes and prints the job's
 URL when it submits it, so if the build dies while a job is still queued or
 running, you can fetch the result by hand once it's done and save it as that
 bin's file rather than go to the back of the queue again.
+
+The outer shells (see How it works) come from the [ESA Gaia
+archive](https://gea.esac.esa.int/archive/), which needs an account: put its
+username on the first line of `.gaia-credentials` in the repo root and its
+password on the second (the file is gitignored). The shell rows take minutes
+there, but naming them takes one SIMBAD query per 1,000 stars, and a cold
+fetch of the shells, with the 200 pc caches already warm, took 1 hour 43
+minutes, about 80 of them SIMBAD.
 
 ## Viewer
 
@@ -64,12 +79,12 @@ uv run python -m http.server -d viewer
 
 Then open http://localhost:8000. The export reads `db/known_volume_200pc.parquet`
 and its `_members` table, keeps the stars, brown dwarfs and white dwarfs (planets
-are drawn as circles around their hosts), and writes about 110 MB in 2,177
-files to `viewer/data/`, so rerun it after a build. At startup the page loads
-`meta.json` and, from `bands/`, the manifest and `layer.bin`: 2.6 MB in all.
+are drawn as circles around their hosts), and writes 179 MB in 3,607 files to
+`viewer/data/`, so rerun it after a build. At startup the page loads
+`meta.json` and, from `bands/`, the manifest and `layer.bin`: 2.7 MB in all.
 It fetches the rest of `bands/` as the camera needs it, a file of `labels/` when
-it needs to show an object's name, and `search.json`, 16.6 MB, the first time
-the search box gets focus. The page pulls three.js from jsDelivr, so it needs an
+it needs to show an object's name, and `search.json`, 25.0 MB (8.7 MB
+gzipped), the first time the search box gets focus. The page pulls three.js from jsDelivr, so it needs an
 internet connection.
 
 The published viewer is at https://schuyler.github.io/known-volume/, which
@@ -92,16 +107,20 @@ data before pushing code that reads a new format. GitHub Pages caches every
 file for 10 minutes and doesn't let you change that, so for a few minutes
 after a deploy a visitor can still get the old files.
 
-`bands/` holds the stars cut up for loading on demand, about 53 MB in all;
-from the default starting view at the default settings the page needs 33 of
-its 1,658 band files. Stars go into bands 1.5 mag wide in
+`bands/` holds the stars cut up for loading on demand, 83 MB in 2,766 files;
+from the default starting view at the default settings the page needs 37 of
+them. Stars go into 14 bands 1.5 mag wide in
 absolute G, each on its own grid of cubic blocks centred on Sol. A band's block
 side is the largest power-of-two multiple of 40 pc no bigger than the distance
 at which its brightest stars still reach magnitude 15, and never under 40 pc.
-So the eight brightest bands are one file each, everything from absolute G 10.5
+So the nine brightest bands are one file each, everything from absolute G 10.5
 on sits in 40 pc cells, and from 12.0 on it's one open-ended band (its `faint`
-edge in the manifest is null). Brown dwarfs, white dwarfs, planet hosts and
-objects with no magnitude go in `layer.bin`, which is always loaded. A system's
+edge in the manifest is null). Stars beyond 200 pc are filed like any other,
+by their absolute G. Brown dwarfs, white dwarfs, planet hosts and
+objects with no magnitude go in `layer.bin`, which is always loaded, except
+that no star beyond 200 pc goes there unless it has no magnitude: the 20,632
+white dwarfs out there would add half a megabyte to a layer that holds 100,877
+objects in 2.5 MB. A system's
 members, and objects that sit at exactly the same position, travel as one unit:
 if any of them belongs in the layer they all go there (about 7,300 ordinary
 stars ride along that way), and otherwise they're all filed in the band and
@@ -120,22 +139,28 @@ files in manifest order), then system, so each file holds one run of
 consecutive ids and a system's members are consecutive. The page finds an
 object's file by looking its id up in the manifest's counts.
 
-`labels/` holds what a box shows beyond the point itself, in 515 shards of
+`labels/` holds what a box shows beyond the point itself, in 837 shards of
 consecutive ids, each cut at a system boundary to hold about 4,096 objects (the
-largest is 112 kB). A shard is little-endian, column by column: every object's
+largest is 120 kB, all of them 69 MB). A shard is little-endian, column by column: every object's
 Gaia DR3 source ID (uint64, 0 unless its name is "Gaia DR3" and the ID), its
 primary's id (int32, −1 for none), its spectral type and tag (uint16 and uint8,
-indexes into tables in `meta.json`), then the displayed names, newline-separated
+indexes into tables in `meta.json`), whether it's an outer shell star (uint8,
+0 or 1), then the displayed names, newline-separated
 and empty for the objects named by their Gaia DR3 ID. Whenever the page needs a label, it fetches the
 shard, so a box always shows a whole system.
 
 `search.json` is a JSON array of `[id, name, alternate names]`, one row per
 object with a searchable name of its own, other names or planets, in the order
-search ranks them: 483,573 rows. Planet names come from `meta.json`. Gaia
+search ranks them: 756,132 rows. Planet names come from `meta.json`. Gaia
 designations aren't in it.
 
-The page draws every star, brown dwarf and white dwarf out to 200 pc, about
-2.1 million points, in galactic coordinates with Sol at the origin.
+The page draws every star, brown dwarf and white dwarf in the database, 3.4
+million points out to 6,669 pc, in galactic coordinates with Sol at the origin.
+The camera can't leave the 200 pc sphere: zooming out stops at its surface,
+and orbiting or panning near the edge slides along it, so every view is from
+somewhere the sky is complete. The stars beyond are the backdrop. They're
+drawn, clickable and searchable like any other, but only the bright ones are
+there (see How it works), so the sky thins as you look outward from the edge.
 Drag to rotate, right-drag or shift-drag to pan, scroll to zoom. On the
 keyboard, holding an arrow key turns the view at a steady 60° a second
 (Cmd-arrows do nothing, since macOS loses the key's release while Cmd is
@@ -150,7 +175,10 @@ light-year, light-years above) at the distance of whatever you're orbiting. In
 a window narrower than about 700 pixels it moves up above the search box.
 Double-click a point and the view glides over to orbit it, close enough to
 frame its system's circles and the orbits of every member's planets (see
-below), or from 1 ly away if it has neither.
+below), or from 1 ly away if it has neither. The camera never goes to a star
+beyond 200 pc: double-clicking one, or picking it from the search box, turns
+the view to face it without moving the camera, and orbiting then pivots on a
+point along the line of sight to it, not on the star.
 A crosshair marks the object in the top box, and stays on it if you pan away.
 That object is always drawn, however faint, with at least the minimum
 brightness its companions get (see below). When the top box
@@ -174,7 +202,7 @@ in "PSO J243.9+67". Planet names, other catalogue names included, work too and
 take you to the host star. Exact
 matches come first, then names that start with what you typed, then the rest,
 brightest-from-Earth first within each, and each object appears once. Arrow
-keys and Enter pick from the list, or click; either way the view glides over as
+keys and Enter pick from the list, or click; either way the view glides over (or, for a star beyond 200 pc, turns) as
 if you'd double-clicked, once the result's band file and label shard have
 arrived if they hadn't already. Escape clears it.
 
@@ -260,14 +288,15 @@ than 12 isn't drawn and can't be clicked, except for the object in the top
 box, its companions, and highlighted objects (below). The ☰ menu has sliders
 for all of these: point size, glow size, the magnitude where the glow starts,
 the floor brightness, and the magnitudes for full brightness and the cutoff.
-The cutoff goes up to 15, which keeps the band files to fetch from Sol at 231
-of 1,658. Your settings are saved in the browser; Reset puts back the defaults
+The cutoff goes up to 15, which keeps the band files to fetch from Sol at 244
+of 2,766. From Sol, a cutoff of 12, 14 and 15 takes 14, 116 and 244 files, 18.4,
+34.5 and 44.3 MB. Your settings are saved in the browser; Reset puts back the defaults
 from `viewer/main.js`.
 Where Gaia has no G (Sirius, Vega and most of the other bright stars), the
 magnitude comes from V instead. Where there's no BP−RP, the colour is a rough
 guess from the spectral class letter. Objects with neither colour nor spectral
-type, about 40,600 of them, nearly all stars, come out grey. Objects with
-no magnitude at all (3,425: 2,745 stars, 676 brown dwarfs and 4 white dwarfs)
+type, about 61,500 of them, nearly all stars, come out grey. Objects with
+no magnitude at all (3,460: 2,780 stars, 676 brown dwarfs and 4 white dwarfs)
 aren't drawn unless they're highlighted, in the top box, or companions of a
 primary in the top box.
 
@@ -277,9 +306,11 @@ object is drawn however faint it is, at no less than the floor brightness, in
 its natural colour inside a ring in its button's colour (magenta, green, or the
 planet circles' cyan). The point is at least 10 px across so the ring shows at
 any distance, and can be clicked. A brown or white dwarf that hosts planets gets
-the cyan ring when planet hosts are on. From Sol, even at a cutoff of 15, every brown dwarf and all but
-about 610 of the 87,522 white dwarfs are too faint to see, so this is the way
-to see them. The buttons start off on every visit and Reset leaves them alone.
+the cyan ring when planet hosts are on. From Sol, even at a cutoff of 15, every one of the 1,610 brown dwarfs
+and all but about 610 of the 87,522 white dwarfs inside 200 pc are too faint
+to see, so this is the way to see them. The 20,632 white dwarfs beyond 200 pc
+aren't in the layer, so the highlight rings one only once its band file has
+loaded. The buttons start off on every visit and Reset leaves them alone.
 
 The Sun has no Gaia photometry or spectral type in the database, so the export
 hardcodes them: BP−RP 0.82 and M_G 4.67 from Casagrande & VandenBerg (2018),
@@ -289,7 +320,8 @@ and G2V.
 
 Position (`ra`, `dec`), `parallax` and `distance_pc`, proper motion and
 radial velocity, Gaia `gmag`/`bp_rp`, `vmag`, spectral type, a `type` of
-`star`, `brown_dwarf`, `white_dwarf` or `planet`, a `system_id` grouping
+`star`, `brown_dwarf`, `white_dwarf` or `planet`, `outer_shell` (true for the
+stars beyond 200 pc), a `system_id` grouping
 components that a catalogue lists as one system, and the identifiers
 `gaia_dr3_id`, `hip`, `gj` and `simbad_main_id`. Each measured value has a
 matching `*_src` column (`name_src`, `radec_src`, `parallax_src`, `pm_src`,
@@ -323,7 +355,7 @@ The Sun is a row too, at distance zero.
 | `kirk`, `kirk_photdist` | The 20 parsec census (Kirkpatrick et al. 2024, ApJS 271, 55), J/ApJS/271/55 |
 | `ucs` | The UltracoolSheet v2.1.0 (Best et al.), Zenodo record 15802304 |
 | `hip2007` | Hipparcos new reduction (van Leeuwen 2007, A&A 474, 653), I/311 |
-| `gaia_dr3` | Gaia DR3 (Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1): by ID from the Gaia archive, and beyond 100 pc from the GAVO Data Center's `gaia.dr3lite` |
+| `gaia_dr3` | Gaia DR3 (Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1): by ID from the Gaia archive, from 100 to 200 pc from the GAVO Data Center's `gaia.dr3lite`, and beyond 200 pc from the Gaia archive |
 | `nasa` | NASA Exoplanet Archive, Planetary Systems Composite Parameters |
 | `simbad` | SIMBAD (Wenger et al. 2000, A&AS 143, 9) |
 
@@ -331,8 +363,10 @@ El-Badry, Rix & Heintz (2021, MNRAS 506, 2269) supply wide-binary pairs for
 grouping systems, and nothing else. Rybizki et al. (2022, MNRAS 510, 2597, "A
 classifier for spurious astrometric solutions in Gaia EDR3") supply the
 `fidelity_v2` score that decides which Gaia sources beyond 100 pc get in,
-from GAVO's `gedr3spur.main`; the score stays in the raw cache, not the
-database. The key `sun` marks the Sun's hand-written values. A `type_src` of
+from GAVO's `gedr3spur.main` out to 200 pc and from the Gaia archive's
+`external.gaiaedr3_spurious` beyond; the score stays in the raw cache, not the
+database. The Gaia archive's `gaiadr3.hipparcos2_best_neighbour` says which
+Gaia source each Hipparcos star is. The key `sun` marks the Sun's hand-written values. A `type_src` of
 `default` means no rule fired and the object was called a star, which is the
 case for most of the GCNS and the Gaia rows beyond it.
 
@@ -385,16 +419,38 @@ stars. A source that's a GCNS member is left out of these rows, so GCNS
 members keep only GCNS values. The other catalogues (Hipparcos, the
 UltracoolSheet, El-Badry's pairs, NASA's planets) come in out to 200 pc as
 well, and SIMBAD records come from its bulk Gaia DR3 ID join down to 5 mas.
-All told, 483,069 objects carry a SIMBAD name other than a Gaia designation. The
+All told, 483,536 stars, brown dwarfs and white dwarfs inside 200 pc carry a
+name other than a Gaia designation, 480,393 of them from SIMBAD. The
 bulk records also carry most `HIP n` names, so those don't need a lookup of
 their own.
 
-Everything in `objects` lies within 200 pc. The 100 pc sphere is
+Apart from the outer shells (below), everything in `objects` lies within 200 pc. The 100 pc sphere is
 `distance_pc <= 100`: 306,086 objects. The GCNS goes a bit past 100 pc,
 since it selects on a distance estimate rather than on parallax, so 29,046 of
 the 1,804,322 objects beyond 100 pc take their distance from a GCNS member;
 1,774,102 take it from Gaia DR3, and the rest from Hipparcos, the
 UltracoolSheet and one from Kirkpatrick.
+
+The outer shells are rows for the stars beyond 200 pc that the viewer needs
+to draw the sky from inside the 200 pc sphere, where a star can be as near as
+D − 200 pc. A star is admitted if it would reach its shell's limiting magnitude
+from the nearest point of the sphere: G + 5 log10(1 − 0.2ϖ) ≤ m, with ϖ in mas.
+The shells are 200 to 240 pc at m = 15 (the viewer's faintest cutoff, so the
+sky just outside the edge is as full as the slider can ask for) and everything
+beyond at m = 7.5, which takes in every naked-eye star with a usable parallax.
+That's 1,196,222 rows from 200 to 240 pc and 122,628 beyond, out to 6,669 pc.
+The shells are the most generous set whose load from Sol stays within 20 MB at
+a cutoff of 12 and 45 MB at 15 (see Viewer). The shell sources are Gaia DR3 sources with a
+parallax over error of at least 5 and `fidelity_v2` over 0.5 or G under 6.5
+(a few naked-eye stars score low on fidelity), plus, for bright stars that Gaia
+has no usable parallax for, Hipparcos rows with parallax over error at least 5
+(234 of them, Rigel and Deneb among them) admitted on Hp. A Hipparcos star is
+skipped if the 200 pc volume or a shell Gaia row already stands for it. Shell
+rows get their SIMBAD names by identifier (`Gaia DR3 n` or `HIP n`), and 272,559
+of them carry a name other than a Gaia designation. They're built on their own
+path, after the 200 pc objects are final, so those rows come out exactly as they
+would without the shells. Each shell star is its own system: the catalogues that
+group systems and the planet archive are only matched inside 200 pc.
 
 ## Notes
 
@@ -404,7 +460,8 @@ UltracoolSheet and one from Kirkpatrick.
   `scripts/simbad.py`.
 - **A cold build is slow.** The GAVO fetch takes hours (see Usage). After
   that, resolving about 26,000 names through SIMBAD in 100-name scripts took
-  14 minutes, though that depends on how the server feels that day. SIMBAD at
+  14 minutes, and the shells took 1 hour 43 minutes, about 80 of them SIMBAD,
+  though that depends on how the server feels that day. SIMBAD at
   CfA throws the occasional 503; the build retries.
 - **The exceptions file is meant to be read.** It lists Kirkpatrick leaves
   inside 10 pc dropped for lying within 2′ of a Reylé row (nearly all are
@@ -424,6 +481,15 @@ UltracoolSheet and one from Kirkpatrick.
     sibling's or its system's row is dropped as a duplicate, which loses
     2MASSW J0036159+182110 B, L 403-31 B and one of 2MASS J0939-2448 AB.
   - Some ultracool objects and planets appear twice under different names.
+  - A star can sit in the database twice across the 200 pc edge or within the
+    shells. 28 inner objects known only by a SIMBAD or Hipparcos name (HD
+    129632, HD 39852) have a shell Gaia row within 5″ and 1.5 mag (30
+    pairs), and 11
+    Hipparcos shell rows (Heka, at 337 pc, and λ Ori X-3's Gaia row at 386 pc,
+    0.05″ apart) have one too. The shell dedup matches by identifier, not
+    position. Most of the other 3,305 pairs of a shell row and an inner row
+    within 5″ and 1.5 mag are two Gaia sources with discrepant parallaxes, as for Gaia
+    doubles inside 200 pc.
   - Beyond 100 pc, an object known only by a SIMBAD, UltracoolSheet or
     Hipparcos name, whose SIMBAD record has no single Gaia DR3 ID, can be the
     same star as one of the Gaia rows, and nothing catches it. Of the 1,111
@@ -441,6 +507,21 @@ UltracoolSheet and one from Kirkpatrick.
     dwarfs. L0–L2 count as brown dwarfs.
   - 14 census objects with no Gaia ID of their own (13 brown dwarfs and an
     M7 star) don't pick one up from the UltracoolSheet row that names them.
+  - Stars beyond 200 pc have no planets and no companions: NASA's planets
+    whose hosts lie out there are left out (4,067 planets whose host isn't in the database, nearly all
+    beyond 200 pc), and
+    El-Badry's pairs are only fetched inside 200 pc.
+  - Only the bright stars beyond 200 pc are there, by design, so the sky
+    thins outward and a faint star out there is simply absent.
+  - 119 naked-eye stars (Hipparcos Hp under 6.5) have no parallax with an
+    error under 20% in Gaia or Hipparcos, and aren't in the database. Alnilam
+    and Aludra are two. Orion's belt has a hole in it.
+  - μ¹ Scorpii and HIP 90098 are missing: the 200 pc build adopts a Gaia parallax
+    with an error over 20% in preference to Hipparcos's, so neither the
+    volume nor the shells take them.
+  - 35 of the Hipparcos shell rows have no V magnitude in SIMBAD, mostly
+    double-star entries, so they have no magnitude and aren't drawn unless
+    they're the centre.
 
 `scripts/gaia_radius.py` and `scripts/compare_10pc.py` are standalone scripts: a raw Gaia DR3
 radius pull and a Gaia-vs-10-pc-census comparison.

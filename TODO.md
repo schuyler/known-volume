@@ -16,6 +16,12 @@
 - **Duplicate ultracool objects.** UltracoolSheet rows at 20–100 pc that are a
   Kirkpatrick object under another name stay separate rows, e.g. PSO
   J243.9421+67.2075 and CWISE J161546.07+671227.4.
+- **Duplicate stars across the 200 pc edge and in the shells.** 28 inner
+  objects (30 pairs) placed by a SIMBAD or Hipparcos name have a shell Gaia row within
+  5″ and 1.5 mag (HD 129632, HD 39852), and 11 Hipparcos shell rows have a
+  shell Gaia row (Heka and λ Ori X-3). The shell dedup goes by identifier, so
+  it misses them. Each pair should be one object, kept on its better
+  astrometry, as with the beyond-100 pc fallback objects.
 - **Luhman 16 twice.** "WISE J1049-5319AB" and "Luhman 16" are the same
   system, 6.5 ly away, as two rows.
 - **Gaia IDs for 14 census objects.** Thirteen brown dwarfs and an M7 star in the
@@ -27,6 +33,27 @@
   rounded errors, which come out smaller, so about 460k rows (162k inside 100
   pc) credit `pm_src` to `simbad` for what are Gaia values. Either count
   equal-after-rounding as a tie that Gaia wins, or skip SIMBAD values that cite the Gaia catalogue.
+- **Planets of shell stars.** NASA planets whose host is an outer shell star
+  are dropped (`host_not_included`, 4,067 planets in all, whose hosts nearly all
+  lie beyond 200 pc; 252 of them name a shell star's Gaia ID). Each one whose host is a shell
+  row should be a planet row linked to it, so a host beyond 200 pc shows its
+  planets. Their hosts would need to be in the layer, or the highlight to
+  change.
+- **Systems beyond 200 pc.** Shell stars are each their own system, because
+  El-Badry's pairs are fetched only inside 200 pc. Pairs with both members
+  in the shells should share a `system_id`, so a double-clicked shell binary
+  shows its companion circle.
+- **Naked-eye stars with no usable parallax.** 119 stars with Hp under 6.5
+  have no parallax with an error under 20% in either Gaia or Hipparcos
+  (Alnilam, Aludra), so they're missing, and Orion's belt has a hole. Each
+  should be a row placed from a literature distance, with its source
+  recorded. μ¹ Scorpii and HIP 90098 are missing for a different reason: the
+  200 pc build adopts Gaia's unusable parallax over Hipparcos's. That
+  changes rows inside 200 pc, so it waits for a rebuild that may.
+- **Magnitudes for Hipparcos shell rows without V.** 35 of the 234 Hipparcos
+  shell rows have no V in SIMBAD (mostly `**` double-star entries), so they
+  have no magnitude and aren't drawn. Each should get one, with its source
+  recorded.
 - **Published radii.** Gaia DR3's own stellar radii (FLAME, GSP-Phot), fetched
   by Gaia ID, would beat estimates from photometry for ordinary stars, though
   not for the coolest giants.
@@ -42,47 +69,10 @@
   from the midplane, and because Gaia loses faint stars with distance. The
   Gaia band and the SIMBAD bulk join would go down to 3.33 mas; the 5–10 mas
   band, about 1.8 million rows, took about an hour and a half to fetch from GAVO on
-  a quiet night.
-- **Flyable region with outer shells.** A complete inner volume (radius
-  R_fly, 200 pc say) that the camera can fly through, wrapped in concentric
-  shells of brighter stars that it can't.
-  - Outer-shell stars get the same treatment as inner ones: clickable,
-    searchable, a centre box and labels, and the camera turns to face
-    one when it's chosen. But the camera never glides to them.
-  - Zoom-out is clamped so the camera stays within R_fly. What an outer
-    star needs is set by where the camera can be, not by which stars it
-    can glide to. Without the clamp, orbiting out from an edge star would
-    carry the camera past R_fly.
-  - From anywhere the camera can go, a star at distance D shows at the
-    slider's M_LIM if M ≤ M_LIM + 5 − 5 log10(D − R_fly). Every star beyond
-    R_fly brighter than G = M_LIM passes, so using the slider cap here is
-    out of the question. Counted in Gaia DR3 (poe ≥ 5) for R_fly 200: 473k
-    stars at M_LIM 8, 1.59M at 10, 6.0M at 12, 45M at 15. At 15 the
-    200–250 pc shell alone is 1.93M, essentially every real star there,
-    because from a camera at the edge those stars are close.
-  - So each shell gets its own M_LIM, falling outward. Measured for
-    R_fly 200 (the database holds 2.1M objects within 200 pc):
-
-    | Shells (pc @ M_LIM) | Stars |
-    |---|---|
-    | 200–300 @ 12, 300–500 @ 10, beyond @ 8 | 1.86M |
-    | 200–250 @ 12, 250–400 @ 10, beyond @ 8 | 1.52M |
-    | 200–300 @ 11, 300–500 @ 9, beyond @ 8 | 1.28M |
-    | 200–300 @ 10, beyond @ 8 | 0.90M |
-
-    Past a shell's M_LIM, raising the slider adds nothing in that shell,
-    so looking outward from near the edge the sky is thinner than the
-    slider promises. Shells fit the band files: each band's grid just
-    stops at the radius its shells allow.
-  - There's no geometric limit to how far a bright star shows: the most
-    luminous (M_G −7 to −9) would reach G 12 from 60–150 kpc, so in
-    practice dust sets it, at a few kpc in the plane. Past 1 kpc the
-    M_LIM 8 backdrop is only 5.5k stars. Every naked-eye star (V < 6.5,
-    about 8,900 in SIMBAD) comes along. Another 0.77M stars brighter than
-    G 14 have no usable parallax, mostly distant giants or bad astrometry.
-  - G is observed, so its extinction is right as seen from Sol and
-    slightly off elsewhere in the region. The Milky Way's glow behind the
-    points comes from the Skybox below.
+  a quiet night. The outer shells already hold the stars from 200 to 240 pc
+  that reach G_eff 15 (1,196,222 of them) and a 7.5 magnitude backdrop beyond,
+  so a 300 pc volume would swap the shell rows inside 300 pc for complete
+  ones and move the shells' inner edge.
 - **Magnitude bands on their own grids.** Millions of stars need loading on
   demand, from plain files on a CDN with no server. From a camera at
   distance d, a star of absolute magnitude M can be drawn if
@@ -103,7 +93,7 @@
     enough for the band's bright edge.
   - The bands are independent, so the grids needn't nest: centre each on Sol
     (Sol sits near the corner of most nested blocks; from Sol, M_LIM 12 needs
-    one file per band, 13 requests), and let bright bands' grids
+    one file per band, 14 requests), and let bright bands' grids
     reach past the flyable region to their visibility radius, which is the
     backdrop.
   - Modelled from the 100 pc luminosity function with the disk's falloff,
@@ -122,8 +112,8 @@
     more. Over HTTP/2 at about 130 KB a request, per-request overhead is
     under 1%. Fetch bright bands first: a few big files put a recognisable
     sky up at once.
-    Measured at 200 pc (1,658 band files) from Sol at M_LIM 12 / 14 / 15:
-    13 / 103 / 231 band requests, 11.1 / 21.7 / 29.1 MB.
+    Measured at 200 pc with the outer shells (2,766 band files) from Sol at
+    M_LIM 12 / 14 / 15: 14 / 116 / 244 band requests, 18.4 / 34.5 / 44.3 MB.
   - Separate files beat one file read by byte range. A range over a
     gzip-encoded response counts compressed bytes, so a range-read file must
     be served uncompressed from a host with Range support, and GitHub
@@ -149,8 +139,8 @@
     are G 17–20, and most T and Y dwarfs have no G at all. The highlightable
     objects (brown dwarfs, white dwarfs and planet hosts) and the objects with no
     magnitude, which can't be sorted into a band, ship as a layer that's
-    always loaded: about 23k objects at 100 pc, 100,842 (2.5 MB) at
-    200 pc.
+    always loaded: about 23k objects at 100 pc, 100,877 (2.5 MB) at
+    200 pc. Shell white dwarfs stay out of it (see Viewer).
   - The limiting-magnitude slider stops at 15, the cap the blocks are sized
     for. The cut is on apparent magnitude, so close up everything nearby
     still loads. Stars visible from Sol, before overfetch:
@@ -232,16 +222,25 @@
   drag, and a hop of a few AU would be over in a frame, so it may need a floor
   and a cap on the duration.
 
-- **Single stars with no magnitude.** 2,316 stars with no magnitude are
+- **Single stars with no magnitude.** 2,351 stars with no magnitude are
   neither planet hosts nor companions, so no highlight button covers them
   and they're drawn only when they're in the top box. Search reaches the
-  627 with a name; the other 1,689 are named only by their Gaia DR3 ID,
+  663 with a name; the other 1,688 are named only by their Gaia DR3 ID,
   which search leaves out, so nothing reaches them. Some setting should
   draw them, so they can be found by browsing.
 - **View range out to the volume's edge.** The view range slider's last
   stop before "all" is about 99 pc, so ranges between 100 and 400 pc around
   the centre object can't be chosen. Its last finite stop should reach at
-  least the export radius.
+  least 400 pc, the diameter of the volume the camera flies in.
+- **Shell white dwarfs in the highlight.** The 20,632 white dwarfs beyond
+  200 pc are filed in band files, not the always-loaded layer (which would
+  grow by about half a megabyte), so the white dwarf highlight rings one only
+  once its band file has loaded. The highlight should ring them wherever
+  they are, from Sol, with the layer inside its 2.6 MB budget.
+- **First-search download.** The first focus on the search box fetches
+  `search.json`, 25.0 MB (8.7 MB gzipped), 756,132 rows of which the outer
+  shells are 272,559. The first search should be quick on a slow connection:
+  split the index, or load the 200 pc names first and the shells' on demand.
 - **Retry failed fetches.** A label shard or `search.json` whose fetch fails
   is never asked for again, so those labels stay empty, or search stays
   empty, until a reload. A failed fetch should be retried the next time it's
