@@ -592,12 +592,10 @@ def shell_objects(gaia, hip, records, neighbours, inner):
     c["gaia_adopted"] = False
     live = c[c.drop_reason.isna()]
     named = pd.DataFrame({"name": live.lookup_name.fillna(live.src_name), "object_id": live.object_id})
-    per_object = named.merge(records.drop_duplicates("name"), on="name").drop(columns="name").drop_duplicates("object_id")
+    per_object = named.merge(records.drop_duplicates("name"), on="name").drop(columns="name")
 
     o = derive_type(select_values(c, per_object))
     o["hip"] = o.hip.where(~o.hip.isin(inner.hip.dropna().astype("int64")))
-    # SIMBAD can cross-identify a shell star with an unrelated inner Gaia source (HIP 82611).
-    o["gaia_dr3_id"] = o.gaia_dr3_id.where(~o.gaia_dr3_id.isin(inner.gaia_dr3_id.dropna().astype("int64")))
     o["system_id"] = o.object_id
     o["outer_shell"] = True
     return c, o
