@@ -292,6 +292,29 @@
     centred on a companion, its no-magnitude siblings and primary aren't
     drawn. The system is the primary and its companions (`primaryOf`,
     `companionsOf`), all filed together, so they're loaded together.
+- **Alternate names in the box.** Under an object's name in the centre box and
+  the hover label, add a line with its other names: "also HIP 27573". There
+  are two possible sources:
+  - Now: the export's `alternate_names()` already gathers catalogue source
+    names, the SIMBAD main ID, GJ and HIP for search. It also adds short forms
+    and the names of planets, which the box shouldn't show. 219,586 objects
+    have at least one alternate, averaging one each. That's thin: HD 39082
+    would only get "HIP 27573".
+  - Richer: every SIMBAD TAP query in `simbad.py` already fetches `ids.ids`,
+    all of an object's identifiers, but `_to_records()` keeps only the
+    Gaia/HIP/GJ/NAME matches. Keeping a curated subset as a new column would
+    give HD, HR, Bayer/Flamsteed, variable-star and proper names, and
+    `display_name()` already renders "* eps Ori" as "ε Ori". The cached
+    SIMBAD files don't have the column, though, so this needs a cold rebuild
+    (about 2 h).
+
+  The box reads only label shards; `search.json` loads only when the search
+  box gets focus, so it can't supply the names. The alternates go into the
+  shards as one more newline-separated section after the names. Measure how
+  much that grows `labels/` (69 MB now).
+
+  Still to settle: which catalogues to show and in what order; a cap per
+  object; and whether a system's box lists alternates for each member.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
