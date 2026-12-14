@@ -293,33 +293,36 @@
     drawn. The system is the primary and its companions (`primaryOf`,
     `companionsOf`), all filed together, so they're loaded together.
 - **Alternate names in the box.** Under an object's name in the centre box and
-  the hover label, add a line with its other names: "also HIP 27573". There
-  are two possible sources:
-  - Now: the export's `alternate_names()` already gathers catalogue source
-    names, the SIMBAD main ID, GJ and HIP for search. It also adds short forms
-    and the names of planets, which the box shouldn't show. 219,586 objects
-    have at least one alternate, averaging one each. That's thin: HD 39082
-    would only get "HIP 27573".
-  - Richer: every SIMBAD TAP query in `simbad.py` already fetches `ids.ids`,
-    all of an object's identifiers, but `_to_records()` keeps only the
-    Gaia/HIP/GJ/NAME matches. Keeping a curated subset as a new column would
-    give HD, HR, Bayer/Flamsteed, variable-star and proper names, and
-    `display_name()` already renders "* eps Ori" as "ε Ori". The cached
-    SIMBAD files don't have the column, though, so this needs a cold rebuild
-    (about 2 h).
+  the hover label, add a line with its other names: "also HIP 27573". Take
+  them from what the export's `alternate_names()` already gathers for search
+  (catalogue source names, the SIMBAD main ID, GJ and HIP), minus the short
+  forms and planet names it adds. Gaia DR3 IDs stay out, as they do there. No
+  rebuild needed. HD 39082 gets only "HIP 27573"; SIMBAD's full identifier
+  lists aren't kept in the build.
+
+  Order, by tier:
+  1. proper names
+  2. Bayer/Flamsteed (ε Ori, 61 Cyg)
+  3. variable star names (V1581 Cyg, AU Mic)
+  4. GJ, Gl, NN
+  5. HD, HR
+  6. everything else, shown only when the object has nothing from tiers 1–5:
+     HIP; then the classic star catalogues (BD, CD, CPD, LHS, LP, LTT, LSPM,
+     PM, G, Ross, Wolf, …); then the survey designations (2MASS, WISE/CWISE,
+     DENIS, PSO, SDSS, ULAS, …); then the rest (GALEX, ZTF, X-ray, …).
+
+  Alphabetical within a tier or group. Measured on the current alternates,
+  tier 6 is nearly all of them (HIP 99k, 2MASS 70k, GALEX 29k, SDSS 9k), and
+  HD has only 239, because the primary name already takes a proper,
+  Bayer, variable or HD name when there is one.
 
   The box reads only label shards; `search.json` loads only when the search
   box gets focus, so it can't supply the names. The alternates go into the
   shards as one more newline-separated section after the names. Measure how
   much that grows `labels/` (69 MB now).
 
-  Order: proper names (SIMBAD `NAME`), then Bayer/Flamsteed (`*`), variable
-  star names (`V*`), GJ (with Gl and NN), HD and HR, and then whatever else
-  SIMBAD has (HIP, BD, 2MASS, …). The "whatever else" means the richer source
-  is the one to build.
-
-  Still to settle: the order within that last group; a cap per object; and
-  whether a system's box lists alternates for each member.
+  Still to settle: a cap per object, and whether a system's box lists
+  alternates for each member.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
