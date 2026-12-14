@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import duckdb
@@ -541,3 +542,35 @@ def test_search_rows(tmp_path):
     rank = ev.search_rank(ev.galactic_xyz(df.ra, df.dec, df.distance_pc), ag)
     ranks = [rank[order[i]] for i, *_ in rows]
     assert ranks == sorted(ranks)
+
+
+def test_manifest_format_and_export(band_frame, tmp_path):
+    df, planets = band_frame
+    ev.write_viewer_data(df, planets, {}, {}, {}, tmp_path)
+    manifest = json.loads((tmp_path / "bands" / "manifest.json").read_text())
+    assert manifest["format"] == ev.FORMAT_VERSION
+    assert re.fullmatch(r"\d{8}T\d{6}Z", manifest["export"])
+
+
+def test_search_first_rows(monkeypatch, tmp_path):
+    monkeypatch.setattr(ev, "SEARCH_FIRST_ROWS", 2)
+    path = tmp_path / "objects.parquet"
+    pd.DataFrame([
+        row("a", "Alpha", dist=50.0, gmag=6.0),
+        row("b", "Beta", dist=60.0, gmag=7.0),
+        row("c", "Gamma", dist=70.0, gmag=8.0),
+        row("d", "Delta", dist=80.0, gmag=9.0),
+        row("n", "Near", dist=10.0, gmag=20.0),
+        row("h", "Host", dist=90.0, gmag=21.0),
+        row("p", "Host b", "planet", dist=90.0, host_id="h"),
+        row("t", "Tail", dist=100.0, gmag=22.0),
+        SUN,
+    ]).to_parquet(path)
+    df, planets, orbits, _ = ev.load_objects(path)
+    ev.write_viewer_data(df, planets, orbits, {}, {}, tmp_path)
+    rows = json.loads((tmp_path / "search.json").read_text(encoding="utf-8"))
+    first = json.loads((tmp_path / "search-first.json").read_text(encoding="utf-8"))
+    names = lambda rs: [n for _, n, _ in rs]
+    assert names(rows)[-1] == "Tail"
+    assert first == [r for r in rows if r[1] in set(names(rows)[:2]) | {"Sol", "Near", "Host"}]
+    assert names(rows)[:2] == ["Sol", "Alpha"]

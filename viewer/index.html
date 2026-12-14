@@ -35,6 +35,7 @@
   .box .name { font-size: 20px; font-weight: bold; }
   .box .entry + .entry { margin-top: 8px; }
   #centre { top: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #stale { top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; }
   #scale { right: 10px; bottom: 10px; text-align: center; }
   @media (max-width: 700px) { #scale { bottom: 102px; } } /* clears #bottom's stack: 2 boxes + gap + margin */
   #scale-bar { height: 2px; margin: 2px auto 4px; background: currentColor; }
@@ -75,13 +76,14 @@
   <button data-hl="host" aria-pressed="false">Planet hosts</button>
 </div>
 <div id="centre" class="box"></div>
+<div id="stale" class="box" hidden>This page and its data don't match. Reload in a few minutes.</div>
 <div id="bottom">
   <div id="search-box">
     <ol id="results" hidden></ol>
     <input id="search" type="text" placeholder="Search" autocomplete="off" spellcheck="false">
   </div>
   <div id="range-box">
-    <label>view range <input id="range" type="range" min="1" max="2.52" step="0.01" value="2.52" autocomplete="off"><span></span></label>
+    <label>view range <input id="range" type="range" min="1" max="3.13" step="0.01" value="3.13" autocomplete="off"><span></span></label>
   </div>
 </div>
 <div id="scale" class="box"><div id="scale-bar"></div><div id="scale-label"></div></div>

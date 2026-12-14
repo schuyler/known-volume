@@ -188,11 +188,25 @@ function bpRpColor(v) {
 
 const settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) };
 
-const [manifest, meta, layerBuf] = await Promise.all([
-  fetch(DATA + "bands/manifest.json").then((r) => r.json()),
-  fetch(DATA + "meta.json").then((r) => r.json()),
-  fetch(DATA + "bands/layer.bin").then((r) => r.arrayBuffer()),
-]);
+const FORMAT_VERSION = 1; // matches scripts/export_viewer.py
+const manifest = await fetch(DATA + "bands/manifest.json", { cache: "no-cache" }).then((r) => r.json());
+if (manifest.format !== FORMAT_VERSION) {
+  document.getElementById("stale").hidden = false;
+  throw new Error("data format mismatch");
+}
+// Every later data fetch carries the export's id, so a new export never gets an old cached file. A file that failed
+// less than 1 s ago fails at once without a request.
+const failedAt = new Map();
+function fetchData(path, kind) {
+  if (performance.now() - (failedAt.get(path) ?? -Infinity) < 1000) return Promise.reject(new Error(path));
+  return fetch(`${DATA}${path}?v=${manifest.export}`)
+    .then((r) => (r.ok ? r[kind]() : Promise.reject(new Error(`${path}: ${r.status}`))))
+    .catch((e) => {
+      failedAt.set(path, performance.now());
+      throw e;
+    });
+}
+const [meta, layerBuf] = await Promise.all([fetchData("meta.json", "json"), fetchData("bands/layer.bin", "arrayBuffer")]);
 const N = meta.count;
 camera.far = meta.extent + meta.radius;
 // The target may stray this far past the volume: a turn toward a shell star keeps its target 1 pc beyond the sphere.
@@ -375,7 +389,7 @@ const requested = new Set();
 function requestShard(s) {
   if (requested.has(s)) return;
   requested.add(s);
-  fetch(`${DATA}labels/${s}.bin`).then((r) => r.arrayBuffer()).then((b) => addShard(s, b));
+  fetchData(`labels/${s}.bin`, "arrayBuffer").then((b) => addShard(s, b), () => requested.delete(s));
 }
 function addShard(s, buf) {
   const start = meta.labels[s];
@@ -402,7 +416,6 @@ function addShard(s, buf) {
     fillBox(centreBox, centre, ORIGIN, "from Sol");
   }
   if (selected >= 0 && shardOf(selected) === s) fillLabel();
-  tryPending();
 }
 
 // Every caller runs after the id's shard is in.
@@ -424,7 +437,6 @@ function textDiv(className, text) {
 function fillBox(box, i, ref, suffix) {
   const shard = shards.get(shardOf(i));
   if (!shard) {
-    requestShard(shardOf(i));
     box.replaceChildren();
     return;
   }
@@ -612,12 +624,27 @@ function buildIndex(rows) {
     for (const p of meta.planets[id] ?? []) index.push({ key: norm(p), label: p, hostName: name, i: id, obj: obj++ });
   }
 }
-let searchLoad = null;
+// null (not fetched), "loading" or "loaded", per file.
+let firstSearch = null;
+let fullSearch = null;
 function loadSearch() {
-  searchLoad ??= fetch(DATA + "search.json").then((r) => r.json()).then((rows) => {
-    buildIndex(rows);
-    runSearch();
-  });
+  if (fullSearch === "loaded") return;
+  if (!firstSearch) {
+    firstSearch = "loading";
+    fetchData("search-first.json", "json").then((rows) => {
+      buildIndex(rows);
+      firstSearch = "loaded";
+      runSearch();
+      loadSearch();
+    }, () => (firstSearch = null));
+  } else if (firstSearch === "loaded" && !fullSearch) {
+    fullSearch = "loading";
+    fetchData("search.json", "json").then((rows) => {
+      buildIndex(rows);
+      fullSearch = "loaded";
+      runSearch();
+    }, () => (fullSearch = null));
+  }
 }
 
 function search(q) {
@@ -668,7 +695,10 @@ function runSearch() {
   showResults();
 }
 searchBox.addEventListener("focus", loadSearch);
-searchBox.addEventListener("input", runSearch);
+searchBox.addEventListener("input", () => {
+  loadSearch();
+  runSearch();
+});
 searchBox.addEventListener("keydown", (e) => {
   e.stopPropagation(); // typing mustn't reach the camera's key handlers on window
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -808,7 +838,6 @@ function addFile(key, buf, n, fileCentre) {
     setSystem();
     fillBox(centreBox, centre, ORIGIN, "from Sol");
   }
-  tryPending();
 }
 
 // Keys of the files the camera needs: the layer, and each band file whose block comes within the visibility
@@ -840,10 +869,10 @@ function pump(needed) {
   for (const e of queue.slice(0, MAX_INFLIGHT - inflight.size)) {
     neededSince.delete(e.key);
     inflight.add(e.key);
-    fetch(`${DATA}bands/${e.key}.bin`).then((r) => r.arrayBuffer()).then((b) => {
+    fetchData(`bands/${e.key}.bin`, "arrayBuffer").then((b) => {
       inflight.delete(e.key);
       addFile(e.key, b, e.n, e.centre);
-    });
+    }, () => inflight.delete(e.key));
   }
 }
 
@@ -882,6 +911,10 @@ renderer.setAnimationLoop((now) => {
   }
   if (camera.position.length() > meta.radius) camera.position.setLength(meta.radius);
   pump(neededFiles(camera.position, centrePos, settings.M_LIM, range));
+  // Asks for the centre's, selected's and pending's shards; one already requested or loaded costs nothing.
+  requestShard(shardOf(centre));
+  if (selected >= 0) requestShard(shardOf(selected));
+  tryPending();
   const targetDist = camera.position.distanceTo(controls.target);
   if (origin.distanceTo(controls.target) > REBASE_FACTOR * targetDist) rebase(controls.target);
   // A fixed near plane would clip the target once the camera is closer than it (minimum distance is 0.05 AU).

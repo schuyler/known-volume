@@ -154,17 +154,6 @@
     At 300 pc the cap should drop to 14 (15 strains phones there); 15 suits
     200 pc.
 
-- **Code and data versions must match.** The page deploys on push and the
-  data by `scripts/deploy_data.sh`, and GitHub Pages caches every file for 10
-  minutes. So a visitor can get new code with old data, or a new manifest
-  with old band files: just after a deploy, or whenever code is pushed
-  before the data it reads. The viewer would then draw the wrong objects or
-  fail to load. The export should write a format version into the manifest,
-  and the viewer should check it on load and say the data is out of date
-  rather than draw nonsense. Cache-busting file names (a hash in each path)
-  would also fix the stale-band-file case, at the cost of a new path per
-  export.
-
 - **Dust clouds.** Inside 100 pc there's almost no dust, but a 250–300 pc
   region reaches the wall of the Local Bubble and the clouds on it: Taurus,
   Ophiuchus and the Pipe Nebula, Corona Australis, Lupus, Chamaeleon and
@@ -228,23 +217,11 @@
   663 with a name; the other 1,688 are named only by their Gaia DR3 ID,
   which search leaves out, so nothing reaches them. Some setting should
   draw them, so they can be found by browsing.
-- **View range out to the volume's edge.** The view range slider's last
-  stop before "all" is about 99 pc, so ranges between 100 and 400 pc around
-  the centre object can't be chosen. Its last finite stop should reach at
-  least 400 pc, the diameter of the volume the camera flies in.
 - **Shell white dwarfs in the highlight.** The 20,632 white dwarfs beyond
   200 pc are filed in band files, not the always-loaded layer (which would
   grow by about half a megabyte), so the white dwarf highlight rings one only
   once its band file has loaded. The highlight should ring them wherever
   they are, from Sol, with the layer inside its 2.6 MB budget.
-- **First-search download.** The first focus on the search box fetches
-  `search.json`, 25.0 MB (8.7 MB gzipped), 756,132 rows of which the outer
-  shells are 272,559. The first search should be quick on a slow connection:
-  split the index, or load the 200 pc names first and the shells' on demand.
-- **Retry failed fetches.** A label shard or `search.json` whose fetch fails
-  is never asked for again, so those labels stay empty, or search stays
-  empty, until a reload. A failed fetch should be retried the next time it's
-  needed.
 - **Circles around undrawn companions.** Centred on one companion, a sibling
   with no magnitude isn't drawn but its grey circle is, so the circle runs
   through an empty spot (see the no-magnitude bullet under Planets as points).

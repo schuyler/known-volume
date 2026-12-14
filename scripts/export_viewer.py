@@ -5,6 +5,7 @@ unless they have no magnitude, and flagged in the label shards."""
 import json
 import re
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -70,6 +71,9 @@ GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
 GAIA_DR3 = re.compile(r"^Gaia DR3 (\d+)$")
 TAGS = [None, "Variable", "Binary"]
 RADIUS_PC = 200
+FORMAT_VERSION = 1  # bump by hand when a viewer data format changes; viewer/main.js checks it
+SEARCH_FIRST_ROWS = 20_000  # search-first.json: the first rows of search.json,
+SEARCH_FIRST_PC = 20  # plus objects this close to Sol, plus planet hosts
 LABEL_SHARD = 4096  # objects per label shard, before rounding up to whole filing units
 BAND_WIDTH = 1.5  # mag
 BASE_CELL = 40.0  # pc
@@ -418,6 +422,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, box_alts, 
         primary[c] = p
     shell = df.outer_shell.to_numpy(bool)
     file_number, unit, manifest = file_objects(pos, ag, types, primary, planets_by_host, shell)
+    manifest["format"] = FORMAT_VERSION
+    manifest["export"] = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     order = np.lexsort((np.arange(len(df)), unit, file_number))
     new_id = np.empty(len(df), int)
     new_id[order] = np.arange(len(df))
@@ -429,8 +435,11 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, box_alts, 
     keyed = lambda d: {int(new_id[i]): v for i, v in d.items()}
     planets = keyed({i: [display_name(n) for n in names] for i, names in planets_by_host.items()})
     rows = search_rows(shown_names[order].tolist(), keyed(alt_names), planets, search_rank(pos[order], ag[order]))
-    with open(out_dir / "search.json", "w", encoding="utf-8") as f:
-        json.dump(rows, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    near = dist.to_numpy() <= SEARCH_FIRST_PC
+    first = [r for k, r in enumerate(rows) if k < SEARCH_FIRST_ROWS or near[order[r[0]]] or r[0] in planets]
+    for name, subset in [("search.json", rows), ("search-first.json", first)]:
+        with open(out_dir / name, "w", encoding="utf-8") as f:
+            json.dump(subset, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     meta = {
         "count": len(df),
         "radius": RADIUS_PC,

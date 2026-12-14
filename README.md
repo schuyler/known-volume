@@ -79,13 +79,15 @@ uv run python -m http.server -d viewer
 
 Then open http://localhost:8000. The export reads `db/known_volume_200pc.parquet`
 and its `_members` table, keeps the stars, brown dwarfs and white dwarfs (planets
-are drawn as circles around their hosts), and writes 183 MB in 3,607 files to
+are drawn as circles around their hosts), and writes 184 MB in 3,608 files to
 `viewer/data/`, so rerun it after a build. At startup the page loads
 `meta.json` and, from `bands/`, the manifest and `layer.bin`: 2.7 MB in all.
 It fetches the rest of `bands/` as the camera needs it, a file of `labels/` when
-it needs to show an object's name, and `search.json`, 25.0 MB (8.7 MB
-gzipped), the first time the search box gets focus. The page pulls three.js from jsDelivr, so it needs an
-internet connection.
+it needs to show an object's name, and the search files the first time the
+search box gets focus. A band file, label shard or search file whose fetch
+fails is tried again the next time the page needs it, but not within a second
+of the failure. The page pulls three.js from jsDelivr, so it needs an internet
+connection.
 
 The published viewer is at https://schuyler.github.io/known-volume/, which
 GitHub redirects to https://schuyler.info/known-volume/. Each push to main
@@ -102,10 +104,19 @@ scripts/deploy_data.sh
 
 It replaces the data repo's contents with what's in `viewer/data/` as a single
 commit, so that repo's history stays one commit long, and names the
-known-volume commit it was run from. It doesn't run the export. Deploy the
-data before pushing code that reads a new format. GitHub Pages caches every
-file for 10 minutes and doesn't let you change that, so for a few minutes
-after a deploy a visitor can still get the old files.
+known-volume commit it was run from. It doesn't run the export. GitHub Pages
+caches every file for 10 minutes and doesn't let you change that, so the page
+guards against mixing files. The manifest carries a format version and an
+export id (the UTC time of the export). The page always revalidates the
+manifest, fetches every other data file with `?v=<export id>` so it can't get
+one from an older export out of the cache, and, if the manifest's format
+version isn't the one it reads, shows a message asking for a reload in a few
+minutes and draws nothing. `FORMAT_VERSION` in `scripts/export_viewer.py` and
+`viewer/main.js` must match; bump both when a data format changes. Either
+order of deploying the two then shows that message for a while; deploy the
+data first, so it lasts only until the Pages workflow publishes the code. A
+page left open across a data deploy isn't protected: what it fetches after the
+deploy may come from the new export.
 
 `bands/` holds the stars cut up for loading on demand, 83 MB in 2,766 files;
 from the default starting view at the default settings the page needs 37 of
@@ -153,8 +164,14 @@ shard, so a box always shows a whole system.
 
 `search.json` is a JSON array of `[id, name, alternate names]`, one row per
 object with a searchable name of its own, other names or planets, in the order
-search ranks them: 756,132 rows. Planet names come from `meta.json`. Gaia
-designations aren't in it.
+search ranks them: 756,132 rows, 25.0 MB (8.7 MB gzipped). Planet names come
+from `meta.json`. Gaia designations aren't in it. `search-first.json` holds the
+rows most searches are after, in the same order and format: the first 20,000,
+plus every object within 20 pc of Sol and every planet host, which brings in
+Proxima, Barnard's star and TRAPPIST-1. That's 24,591 rows, 285 kB gzipped.
+The page fetches it first, so search works within a moment on a slow
+connection, then fetches `search.json` and searches that instead; an open
+result list updates when it arrives.
 
 The page draws every star, brown dwarf and white dwarf in the database, 3.4
 million points out to 6,669 pc, in galactic coordinates with Sol at the origin.
@@ -209,8 +226,9 @@ if you'd double-clicked, once the result's band file and label shard have
 arrived if they hadn't already. Escape clears it.
 
 Below that, in a box of its own, the view range slider hides everything
-farther than a given distance from the object in the top box, from 10 ly out to
-"all". It's logarithmic, so half its travel covers the nearest 58 ly or so.
+farther than a given distance from the object in the top box, from 10 ly
+through 1,318 ly (404 pc, just past the width of the volume the camera flies
+in) to "all". It's logarithmic, so half its travel covers the nearest 116 ly or so.
 Hidden objects can't be clicked. The setting isn't saved; every visit starts at
 "all".
 
