@@ -194,10 +194,12 @@ light-year, light-years above) at the distance of whatever you're orbiting. In
 a window narrower than about 700 pixels it moves up above the search box.
 Double-click a point and the view glides over to orbit it, close enough to
 frame its system's circles and the orbits of every member's planets (see
-below), or from 1 ly away if it has neither. The camera never goes to a star
-beyond 200 pc: double-clicking one, or picking it from the search box, turns
-the view to face it without moving the camera, and orbiting then pivots on a
-point along the line of sight to it, not on the star.
+below), or from 1 ly away if it has neither. The camera can't leave the
+200 pc sphere, so for a star beyond it the view glides to the nearest point of
+the sphere instead, stopping 1 pc inside the edge, facing the star with Sol
+directly behind. Orbiting there pivots on a point 1 pc past the edge on the line
+to the star, not on the star, and swings about 60° either way before the edge
+gets in the way. A drag or arrow key during a glide does nothing until it ends.
 A crosshair marks the object in the top box, and stays on it if you pan away.
 That object is always drawn, however faint, with at least the minimum
 brightness its companions get (see below). When the top box
@@ -221,7 +223,7 @@ in "PSO J243.9+67". Planet names, other catalogue names included, work too and
 take you to the host star. Exact
 matches come first, then names that start with what you typed, then the rest,
 brightest-from-Earth first within each, and each object appears once. Arrow
-keys and Enter pick from the list, or click; either way the view glides over (or, for a star beyond 200 pc, turns) as
+keys and Enter pick from the list, or click; either way the view glides over as
 if you'd double-clicked, once the result's band file and label shard have
 arrived if they hadn't already. Escape clears it.
 
