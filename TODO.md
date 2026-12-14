@@ -292,37 +292,6 @@
     centred on a companion, its no-magnitude siblings and primary aren't
     drawn. The system is the primary and its companions (`primaryOf`,
     `companionsOf`), all filed together, so they're loaded together.
-- **Alternate names in the box.** Under an object's name in the centre box and
-  the hover label, add a line with its other names: "also HIP 27573". Take
-  them from what the export's `alternate_names()` already gathers for search
-  (catalogue source names, the SIMBAD main ID, GJ and HIP), minus the short
-  forms and planet names it adds. Gaia DR3 IDs stay out, as they do there. No
-  rebuild needed. HD 39082 gets only "HIP 27573"; SIMBAD's full identifier
-  lists aren't kept in the build.
-
-  Order, by tier:
-  1. proper names
-  2. Bayer/Flamsteed (ε Ori, 61 Cyg)
-  3. variable star names (V1581 Cyg, AU Mic)
-  4. GJ, Gl, NN
-  5. HD, HR
-  6. everything else, shown only when the object has nothing from tiers 1–5:
-     HIP; then the classic star catalogues (BD, CD, CPD, LHS, LP, LTT, LSPM,
-     PM, G, Ross, Wolf, …); then the survey designations (2MASS, WISE/CWISE,
-     DENIS, PSO, SDSS, ULAS, …); then the rest (GALEX, ZTF, X-ray, …).
-
-  Alphabetical within a tier or group. Measured on the current alternates,
-  tier 6 is nearly all of them (HIP 99k, 2MASS 70k, GALEX 29k, SDSS 9k), and
-  HD has only 239, because the primary name already takes a proper,
-  Bayer, variable or HD name when there is one.
-
-  The box reads only label shards; `search.json` loads only when the search
-  box gets focus, so it can't supply the names. The alternates go into the
-  shards as one more newline-separated section after the names. Measure how
-  much that grows `labels/` (69 MB now).
-
-  Still to settle: a cap per object, and whether a system's box lists
-  alternates for each member.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 

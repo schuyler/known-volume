@@ -79,7 +79,7 @@ uv run python -m http.server -d viewer
 
 Then open http://localhost:8000. The export reads `db/known_volume_200pc.parquet`
 and its `_members` table, keeps the stars, brown dwarfs and white dwarfs (planets
-are drawn as circles around their hosts), and writes 179 MB in 3,607 files to
+are drawn as circles around their hosts), and writes 183 MB in 3,607 files to
 `viewer/data/`, so rerun it after a build. At startup the page loads
 `meta.json` and, from `bands/`, the manifest and `layer.bin`: 2.7 MB in all.
 It fetches the rest of `bands/` as the camera needs it, a file of `labels/` when
@@ -141,12 +141,14 @@ object's file by looking its id up in the manifest's counts.
 
 `labels/` holds what a box shows beyond the point itself, in 837 shards of
 consecutive ids, each cut at a system boundary to hold about 4,096 objects (the
-largest is 120 kB, all of them 69 MB). A shard is little-endian, column by column: every object's
+largest is 127 kB, all of them 72 MB). A shard is little-endian, column by column: every object's
 Gaia DR3 source ID (uint64, 0 unless its name is "Gaia DR3" and the ID), its
 primary's id (int32, −1 for none), its spectral type and tag (uint16 and uint8,
 indexes into tables in `meta.json`), whether it's an outer shell star (uint8,
 0 or 1), then the displayed names, newline-separated
-and empty for the objects named by their Gaia DR3 ID. Whenever the page needs a label, it fetches the
+and empty for the objects named by their Gaia DR3 ID, then each object's other
+names as the box shows them, ", "-separated, one line per object and empty for
+most. Whenever the page needs a label, it fetches the
 shard, so a box always shows a whole system.
 
 `search.json` is a JSON array of `[id, name, alternate names]`, one row per
@@ -217,7 +219,7 @@ searched for (Sol to begin with) and, unless it's Sol, how far it is from Sol.
 Click a point (if several sit under the cursor, the brightest wins) and a box
 like it appears beside the point, tied to it by a line, with the distance from
 the object in the top box; click empty sky to close it. Each box gives the
-name, then one line with "Variable" or "Binary" if the name comes from one of
+name, then the object's other names after "also", then one line with "Variable" or "Binary" if the name comes from one of
 those catalogues, the spectral type in words with its class (or, failing that,
 the type as well when it's not an ordinary star and the spectral type doesn't
 say so, as with a brown dwarf typed M9), the magnitude, G or failing that V, and
@@ -225,6 +227,15 @@ a rough distance (in AU under a tenth of a light-year), then any planets. The
 top box gives the absolute magnitude ("Abs. mag."); the clicked object's box
 gives the apparent one ("Mag.") as seen from the object in the top box, so
 centred on α Cen, Sol shows as Mag. 0.2. (That's G; the familiar 0.5 is V.) Where several objects share a position, they're all listed.
+
+The other names come from the catalogues and SIMBAD records the build matched,
+in this order: proper names, Bayer and Flamsteed designations, variable star
+names, GJ, HD and HR, then the old nearby-star catalogues named after their
+observers (Wolf, Ross, Lalande, Lacaille, Groombridge, and Luyten's LHS, LTT,
+NLTT, LP and L). Anything else (HIP, BD, 2MASS and so on) shows only when the
+object has no name of those kinds, counting the one it's shown under; so
+Lalande 21185 reads "also GJ 411, HD 95735", and HD 39082 gets no line, though
+it's HIP 27573. Gaia IDs never show there. 15,456 objects have such a line.
 
 The spectral type reads like "Red dwarf (M3)" for M3.5V or "White dwarf (DA)"
 for DA1.2: a colour from the class letter (O and B blue, A white, F

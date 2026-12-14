@@ -380,6 +380,7 @@ function requestShard(s) {
 function addShard(s, buf) {
   const start = meta.labels[s];
   const n = (meta.labels[s + 1] ?? N) - start;
+  const text = new TextDecoder().decode(new Uint8Array(buf, 16 * n)).split("\n");
   const shard = {
     start,
     gaia: new BigUint64Array(buf, 0, n),
@@ -387,7 +388,8 @@ function addShard(s, buf) {
     spt: new Uint16Array(buf, 12 * n, n),
     tag: new Uint8Array(buf, 14 * n, n),
     shell: new Uint8Array(buf, 15 * n, n),
-    names: new TextDecoder().decode(new Uint8Array(buf, 16 * n)).split("\n"),
+    names: text.slice(0, n),
+    alternates: text.slice(n),
   };
   shards.set(s, shard);
   shard.primary.forEach((p, k) => {
@@ -442,6 +444,7 @@ function fillBox(box, i, ref, suffix) {
     const entry = document.createElement("div");
     entry.className = "entry";
     entry.append(textDiv("name", shard.names[k] || `Gaia DR3 ${shard.gaia[k]}`));
+    if (shard.alternates[k]) entry.append(textDiv("", `also ${shard.alternates[k]}`));
     if (second) entry.append(textDiv("", second));
     if (meta.planets[j]) entry.append(textDiv("", `planets: ${meta.planets[j].join(", ")}`));
     return entry;

@@ -54,6 +54,16 @@ FAMILY = {**dict.fromkeys(["WISEA", "WISEPC", "WISEPA", "WISEP", "WISEU"], "WISE
           **dict.fromkeys(["2MASSW", "2MASSI"], "2MASS"), "DENIS-P": "DENIS", "SDSSp": "SDSS",
           **dict.fromkeys(["CWISEP", "CWISER"], "CWISE"),
           "WISENF": "WISE", "2MASP": "2MASS"}
+# Tiers of the alternate names in the box; family tokens are mapped through FAMILY first.
+TIERS = {t: ks.split() for t, ks in {
+    4: "GJ Gl NN", 5: "HD HR", 6: "Wolf Ross Lalande Lacaille Groombridge LHS LTT NLTT LP L", 7: "HIP",
+    8: "BD CD CPD", 9: "G LSPM PM UPM", 10: "2MASS WISE CWISE DENIS PSO SDSS ULAS"}.items()}
+# A designation is followed by a constellation that isn't followed by a number or J: "S Ori 62" is a cluster star.
+_DESIGNATION_END = rf" ({'|'.join(GENITIVE)})\b(?! \d| J\d)"
+_GREEK = "|".join(GREEK)
+BAYER_FLAMSTEED = re.compile(rf"^(\* +[A-Za-z](0\d)?|(\* +)?(({_GREEK})\.?\d*|[a-z](0\d)?|[A-Q](0\d)?|\d+)){_DESIGNATION_END}")
+VARIABLE = re.compile(rf"^(V\* +)?(V\d+|[R-Z]|[A-Z][A-Z]){_DESIGNATION_END}")
+SIGNED_CATALOGUE = re.compile(r"^(BD|CD|CPD)[+-]")
 SEXAGESIMAL = re.compile(r"^(.+?) ?J(\d{4})\d*(\.\d+)?([+-])(\d{4})\d*(\.\d+)?(.*)$")
 PSO = re.compile(r"^PSO J(\d{3}\.\d)\d*([+-]\d+)\.\d+(.*)$")
 GAIA_ID = re.compile(r"^Gaia (DR2|EDR3|DR3) \d+$")
@@ -87,15 +97,58 @@ def short_designation(name):
     return None
 
 
+def shown(name):
+    return display_name(re.sub(r"^NAME ", "", name))
+
+
+def candidates(src_names, oid, main, gj, hip):
+    """Raw names an object is known by, apart from Gaia IDs: its catalogue source names, SIMBAD main ID, GJ and HIP."""
+    names = [*src_names.get(oid, []), main, gj, f"HIP {hip}" if pd.notna(hip) else None]
+    return [n for n in names if isinstance(n, str) and not GAIA_ID.match(n)]
+
+
+def name_tier(raw):
+    """1 (proper names) to 11 (everything else), the order alternate names are listed in the box."""
+    if raw.startswith("NAME "):
+        return 1
+    if BAYER_FLAMSTEED.match(raw):
+        return 2
+    if VARIABLE.match(raw):
+        return 3
+    if SIGNED_CATALOGUE.match(raw):
+        return 8
+    token = raw.split(" ", 1)[0]
+    token = FAMILY.get(token, token)
+    return next((t for t, tokens in TIERS.items() if token in tokens), 11)
+
+
+def box_alternates(df, members):
+    """Row of df -> the alternate names the box shows, ", "-joined in tier order; rows with none are left out.
+    A row with a name in tiers 1-6, its primary's included, shows no name beyond tier 6."""
+    src_names = members.groupby("object_id").src_name.agg(list)
+    cols = ["object_id", "name", "simbad_main_id", "gj", "hip"]
+    out = {}
+    for i, (oid, name, *rest) in enumerate(df[cols].itertuples(index=False)):
+        own = shown(name).casefold()
+        tiers = {}
+        for n in candidates(src_names, oid, *rest):
+            d = shown(n)
+            if d.casefold() != own:
+                tiers[d] = min(name_tier(n), tiers.get(d, 11))
+        if tiers and min(*tiers.values(), name_tier(name)) <= 6:
+            tiers = {d: t for d, t in tiers.items() if t <= 6}
+        if tiers:
+            out[i] = ", ".join(sorted(tiers, key=lambda d: (tiers[d], d.casefold())))
+    return out
+
+
 def alternate_names(df, planets, members):
     """Row of df -> sorted alternate names and short forms, in display form, including its planets'; rows with none are left out."""
     src_names = members.groupby("object_id").src_name.agg(list)
-    shown = lambda n: display_name(re.sub(r"^NAME ", "", n))
 
     def names_of(oid, name, main, gj, hip):
-        candidates = [*src_names.get(oid, []), main, gj, f"HIP {hip}" if pd.notna(hip) else None]
         own = shown(name)
-        names = {shown(n) for n in candidates if isinstance(n, str) and not GAIA_ID.match(n)} | {own}
+        names = {shown(n) for n in candidates(src_names, oid, main, gj, hip)} | {own}
         return {x for n in names for x in (n, short_designation(n)) if x and x.casefold() != own.casefold()}
 
     cols = ["object_id", "name", "simbad_main_id", "gj", "hip"]
@@ -313,12 +366,13 @@ def label_shards(unit):
     return starts
 
 
-def write_labels(gaia, primary, spt_code, tag_code, shell, names, starts, out_dir):
-    """Write out_dir/labels/<s>.bin per shard; every argument is indexed by id, names are "" for Gaia DR3 objects."""
+def write_labels(gaia, primary, spt_code, tag_code, shell, names, alternates, starts, out_dir):
+    """Write out_dir/labels/<s>.bin per shard; every argument is indexed by id, names are "" for Gaia DR3 objects
+    and alternates "" for none. A shard's text is its names, then its alternates, one line per object."""
     labels_dir = out_dir / "labels"
     shutil.rmtree(labels_dir, ignore_errors=True)
     labels_dir.mkdir()
-    assert not any("\n" in name for name in names)
+    assert not any("\n" in text for text in [*names, *alternates])
     for s, (a, b) in enumerate(zip(starts, [*starts[1:], len(names)])):
         with open(labels_dir / f"{s}.bin", "wb") as f:
             f.write(gaia[a:b].astype("<u8").tobytes())
@@ -326,7 +380,7 @@ def write_labels(gaia, primary, spt_code, tag_code, shell, names, starts, out_di
             f.write(spt_code[a:b].astype("<u2").tobytes())
             f.write(tag_code[a:b].astype("u1").tobytes())
             f.write(shell[a:b].astype("u1").tobytes())
-            f.write("\n".join(names[a:b]).encode())
+            f.write("\n".join([*names[a:b], *alternates[a:b]]).encode())
 
 
 def search_rows(names, alt_names, planets_by_host, rank):
@@ -341,7 +395,7 @@ def search_rows(names, alt_names, planets_by_host, rank):
     return rows
 
 
-def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
+def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, box_alts, out_dir):
     """Object ids are positions in the order (file number, filing unit, row of df), so each file's objects and each
     unit's are consecutive ids. Returns the row of df of each id."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -370,7 +424,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
     primary = np.where(primary[order] >= 0, new_id[primary[order]], -1)
     write_band_files(pos[order], bp_rp[order], ag[order], types[order], file_number[order], manifest, out_dir)
     starts = label_shards(unit[order])
-    write_labels(gaia[order], primary, spt_code[order], tag_code[order], shell[order], shown_names[order].tolist(), starts, out_dir)
+    write_labels(gaia[order], primary, spt_code[order], tag_code[order], shell[order], shown_names[order].tolist(),
+                [box_alts.get(int(i), "") for i in order], starts, out_dir)
     keyed = lambda d: {int(new_id[i]): v for i, v in d.items()}
     planets = keyed({i: [display_name(n) for n in names] for i, names in planets_by_host.items()})
     rows = search_rows(shown_names[order].tolist(), keyed(alt_names), planets, search_rank(pos[order], ag[order]))
@@ -396,7 +451,8 @@ def write_viewer_data(df, planets_by_host, orbits_by_host, alt_names, out_dir):
 def main():
     df, planets_by_host, orbits_by_host, planets = load_objects(ROOT / "db" / "known_volume_200pc.parquet")
     members = pd.read_parquet(ROOT / "db" / "known_volume_200pc_members.parquet")
-    write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, planets, members), ROOT / "viewer" / "data")
+    write_viewer_data(df, planets_by_host, orbits_by_host, alternate_names(df, planets, members),
+                      box_alternates(df, members), ROOT / "viewer" / "data")
     print(f"wrote {len(df)} objects, {len(planets_by_host)} planet hosts")
 
 

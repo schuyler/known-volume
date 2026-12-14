@@ -47,7 +47,7 @@ def decode(out_dir, order):
     _, _, records = read_bands(out_dir)
     inv = np.argsort(order)
     dense = lambda field: np.array([records[i][1][field] for i in range(n)])[inv]
-    gaia, primary, spt, tag, shell, names = [], [], [], [], [], []
+    gaia, primary, spt, tag, shell, names, alternates = [], [], [], [], [], [], []
     ends = [*meta["labels"][1:], n]
     for s, (a, b) in enumerate(zip(meta["labels"], ends)):
         buf = (out_dir / "labels" / f"{s}.bin").read_bytes()
@@ -57,13 +57,16 @@ def decode(out_dir, order):
         spt += [meta["spt_table"][c] for c in np.frombuffer(buf, "<u2", m, 12 * m)]
         tag += [meta["tag_table"][c] for c in np.frombuffer(buf, np.uint8, m, 14 * m)]
         shell += np.frombuffer(buf, np.uint8, m, 15 * m).tolist()
-        names += buf[16 * m:].decode().split("\n")
-    assert len(names) == len(gaia) == n
+        text = buf[16 * m:].decode().split("\n")
+        names += text[:m]
+        alternates += text[m:]
+    assert len(names) == len(alternates) == len(gaia) == n
     primary = [int(order[p]) if p >= 0 else -1 for p in primary]  # ids to rows
     by_row = lambda v: [v[i] for i in inv]
     return meta, dict(
         pos=dense("pos"), bp_rp=dense("bp_rp"), abs_g=dense("abs_g"), type=dense("type"), primary=by_row(primary),
-        spt=by_row(spt), tag=by_row(tag), shell=by_row(shell), gaia=by_row(gaia), name=by_row([x or None for x in names]))
+        spt=by_row(spt), tag=by_row(tag), shell=by_row(shell), gaia=by_row(gaia), name=by_row([x or None for x in names]),
+        alternates=by_row(alternates))
 
 
 def test_galactic_xyz_axes():
@@ -79,7 +82,7 @@ def test_roundtrip(frame, tmp_path):
     assert planets == {1: ["Alpha b", "Alpha c"]}
     assert orbits == {1: [1.5]}
     out = tmp_path / "out"
-    order = ev.write_viewer_data(df, planets, orbits, {1: ["A b"]}, out)
+    order = ev.write_viewer_data(df, planets, orbits, {1: ["A b"]}, {1: "X, Y"}, out)
     meta, d = decode(out, order)
     inv = np.argsort(order)
     assert meta["count"] == 4 and meta["radius"] == 200 and meta["extent"] == 201
@@ -89,6 +92,7 @@ def test_roundtrip(frame, tmp_path):
     assert meta["sol"] == inv[0]
     assert d["spt"] == ["Yellow dwarf (G2)", None, "Orange dwarf (K2)", "Orange giant (K2)"]  # Sol's comes from SUN_SPT
     assert d["tag"] == [None, None, None, None]
+    assert d["alternates"] == ["", "X, Y", "", ""]
     assert meta["orbits"] == {str(inv[1]): [1.5]}
     assert meta["planets"] == {str(inv[1]): ["Alpha b", "Alpha c"]}
     np.testing.assert_allclose(d["pos"], ev.galactic_xyz(df.ra, df.dec, df.distance_pc))
@@ -121,7 +125,7 @@ def test_readable_spt(spt, abs_g, expected):
 
 def test_sun_record(frame, tmp_path):
     df, planets, orbits, _ = ev.load_objects(frame)
-    order = ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
+    order = ev.write_viewer_data(df, planets, orbits, {}, {}, tmp_path)
     _, d = decode(tmp_path, order)
     assert d["abs_g"][0] == np.float32(4.67) and d["bp_rp"][0] == np.float32(0.82)
     assert d["pos"][0].tolist() == [0, 0, 0]
@@ -208,6 +212,45 @@ def test_alternate_names():
     }
 
 
+@pytest.mark.parametrize("raw, tier", [
+    ("NAME Proxima Cen", 1), ("* c Psc", 2), ("* G Dor", 2), ("* X Pup", 2), ("* eps Eri", 2), ("* q01 Eri", 2),
+    ("*  61 Cyg A", 2), ("c Psc", 2), ("61 Cyg", 2),
+    ("AB Dor", 3), ("R Dor", 3), ("V* DY Psc", 3), ("V* V740 Cas", 3), ("S Ori 62", 11),
+    ("S Ori J053804.65-021352.5", 11), ("GJ 551", 4), ("NN 3618", 4), ("HD 39082", 5), ("HR 1", 5),
+    ("Wolf   28", 6), ("LP  584-61", 6), ("L 789-6", 6), ("NLTT 123", 6), ("HIP 70890", 7),
+    ("BD+05 1668", 8), ("CD-37 1", 8), ("CPD-41 1", 8), ("G 99-49", 9), ("LSPM J0000+0000", 9),
+    ("2MASS J01234567+1234567", 10), ("WISEA J085510.74-071442.5", 10), ("Teegarden's Star", 11)])
+def test_name_tier(raw, tier):
+    assert ev.name_tier(raw) == tier
+
+
+def test_box_alternates():
+    df = pd.DataFrame([
+        row("sun", "Sun"),
+        row("prox", "Proxima Cen", gj="GJ 551", hip=70890, simbad_main_id="NAME Proxima Cen"),
+        row("hd", "HD 39082", hip=27573),
+        row("gaia", "Gaia DR3 1", simbad_main_id="Gaia DR3 1"),
+        row("many", "Many", gj="GJ 1", hip=7, simbad_main_id="* eps Eri"),
+        row("lp", "Lp", simbad_main_id="LP  584-61"),
+        row("none", "Lonely"),
+    ])
+    members = pd.DataFrame([
+        ("x", 0, "2MASS J01234567+1234567", "gaia"),
+        ("x", 1, "Gaia DR3 1", "gaia"),
+        ("x", 2, "HD 5", "many"),
+        ("x", 3, "Wolf  359", "many"),
+        ("x", 4, "BD+05  1668", "many"),
+        ("x", 5, "LP 584-61", "lp"),
+        ("x", 6, "Gaia EDR3 9", "none"),
+    ], columns=["src", "src_row", "src_name", "object_id"])
+    assert ev.box_alternates(df, members) == {
+        1: "GJ 551",
+        3: "2MASS J01234567+1234567",
+        4: "ε Eridani, GJ 1, HD 5, Wolf 359",
+        5: "LP 584-61",
+    }
+
+
 def test_catalogue_tag():
     assert ev.catalogue_tag("V* R Dor") == "Variable"
     assert ev.catalogue_tag("** KPP 4401B") == "Binary"
@@ -224,7 +267,7 @@ def test_names_and_tags(tmp_path):
         SUN,
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
-    order = ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
+    order = ev.write_viewer_data(df, planets, orbits, {}, {}, tmp_path)
     _, d = decode(tmp_path, order)
     assert d["name"] == [None, "Gaia DR2 5853498713160606720", "R Doradus", "KPP 4401B", "Sol"]
     assert d["gaia"] == [4472832130942575872, 0, 0, 0, 0]
@@ -254,7 +297,7 @@ def test_system_primary(tmp_path):
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
     assert ev.system_primary(df, ev.abs_g(df.gmag, df.distance_pc)) == {0: 2, 1: 2}
-    order = ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
+    order = ev.write_viewer_data(df, planets, orbits, {}, {}, tmp_path)
     _, d = decode(tmp_path, order)
     assert d["primary"] == [2, 2, -1, -1, -1, -1, -1]
 
@@ -269,7 +312,7 @@ def test_photometry_fallbacks(tmp_path):
         SUN,
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
-    order = ev.write_viewer_data(df, planets, orbits, {}, tmp_path)
+    order = ev.write_viewer_data(df, planets, orbits, {}, {}, tmp_path)
     _, d = decode(tmp_path, order)
     np.testing.assert_allclose(d["abs_g"][0], 1.5, rtol=1e-6)
     np.testing.assert_allclose(d["bp_rp"][:3], [0.0, 0.15, 0.0], rtol=1e-6)
@@ -345,14 +388,14 @@ def band_frame():
 
 def test_band_files_cover_every_object_once(band_frame, tmp_path):
     df, planets = band_frame
-    ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    ev.write_viewer_data(df, planets, {}, {}, {}, tmp_path)
     _, _, records = read_bands(tmp_path)
     assert sorted(records) == list(range(len(df)))
 
 
 def test_band_manifest_matches_disk(band_frame, tmp_path):
     df, planets = band_frame
-    ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    ev.write_viewer_data(df, planets, {}, {}, {}, tmp_path)
     manifest, files, records = read_bands(tmp_path)
     assert manifest["origin"] == [0, 0, 0]
     assert (tmp_path / "bands" / "layer.bin").stat().st_size == 25 * manifest["layer"]
@@ -440,7 +483,7 @@ def test_unit_chain_is_filed_with_the_brightest_member(tmp_path):
 
 def test_ids_follow_file_then_unit(band_frame, tmp_path):
     df, planets = band_frame
-    order = ev.write_viewer_data(df, planets, {}, {}, tmp_path)
+    order = ev.write_viewer_data(df, planets, {}, {}, {}, tmp_path)
     _, files, records = read_bands(tmp_path)
     start = 0
     for key, path, _ in files:
@@ -462,7 +505,7 @@ def test_label_shards_cut_at_unit_boundaries(monkeypatch, tmp_path):
         row("z", "Z", ra=70.0),
         SUN,
     ])
-    order = ev.write_viewer_data(df, {}, {}, {}, tmp_path)
+    order = ev.write_viewer_data(df, {}, {}, {}, {}, tmp_path)
     meta, _ = decode(tmp_path, order)
     starts = meta["labels"]
     assert starts[0] == 0 and starts == sorted(set(starts))
@@ -486,7 +529,7 @@ def test_search_rows(tmp_path):
     ]).to_parquet(path)
     df, planets, orbits, _ = ev.load_objects(path)
     alts = {0: ["Alef"], 2: ["HD 2"]}
-    order = ev.write_viewer_data(df, planets, orbits, alts, tmp_path)
+    order = ev.write_viewer_data(df, planets, orbits, alts, {}, tmp_path)
     text = (tmp_path / "search.json").read_text(encoding="utf-8")
     rows = json.loads(text)
     assert "Gaia D" not in text and "Gaia E" not in text
