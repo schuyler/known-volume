@@ -211,6 +211,22 @@
   drag, and a hop of a few AU would be over in a frame, so it may need a floor
   and a cap on the duration.
 
+- **Fly to the edge for shell stars.** Double-clicking a star beyond 200 pc,
+  or picking one from search, only turns the view toward it (`goTo`'s `turn`
+  branch); the camera stays put. Instead, glide to the point of the flyable
+  sphere nearest the star, which is where the line from Sol to the star
+  crosses it: `meta.radius` along the star's direction from Sol. The camera
+  ends facing the star, with Sol directly behind it. The orbit target can't
+  be the star itself (`controls.maxTargetRadius` keeps it within 1 pc of the
+  sphere), so put it on the same line 1 pc past the edge, as the turn does
+  today; orbiting then pivots just in front of the camera. This replaces the
+  turn, and the README's sentence about the camera never moving toward a
+  shell star.
+  Still to settle: how far inside the edge to stop (exactly on it, or far
+  enough in that orbiting doesn't immediately hit the clamp in the animation
+  loop); and the glide's length, up to 400 pc across the volume in
+  `GLIDE_MS`, which overlaps Glide at constant speed above.
+
 - **Single stars with no magnitude.** 2,351 stars with no magnitude are
   neither planet hosts nor companions, so no highlight button covers them
   and they're drawn only when they're in the top box. Search reaches the
