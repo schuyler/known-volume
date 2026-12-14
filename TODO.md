@@ -219,13 +219,13 @@
   ends facing the star, with Sol directly behind it. The orbit target can't
   be the star itself (`controls.maxTargetRadius` keeps it within 1 pc of the
   sphere), so put it on the same line 1 pc past the edge, as the turn does
-  today; orbiting then pivots just in front of the camera. This replaces the
-  turn, and the README's sentence about the camera never moving toward a
-  shell star.
-  Still to settle: how far inside the edge to stop (exactly on it, or far
-  enough in that orbiting doesn't immediately hit the clamp in the animation
-  loop); and the glide's length, up to 400 pc across the volume in
-  `GLIDE_MS`, which overlaps Glide at constant speed above.
+  today. Stop 1 pc inside the edge, so camera and target straddle it 2 pc
+  apart. Orbiting from there swings about 60° either way before the
+  animation loop's clamp pulls the camera back onto the sphere; stopping on
+  the edge would leave no room at all, and the most any stopping point
+  allows is about 84° (at 19 pc in). The glide takes `GLIDE_MS` like any
+  other. This replaces the turn, and the README's sentence about the camera
+  never moving toward a shell star.
 
 - **Single stars with no magnitude.** 2,351 stars with no magnitude are
   neither planet hosts nor companions, so no highlight button covers them
