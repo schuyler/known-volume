@@ -313,8 +313,13 @@
   shards as one more newline-separated section after the names. Measure how
   much that grows `labels/` (69 MB now).
 
-  Still to settle: which catalogues to show and in what order; a cap per
-  object; and whether a system's box lists alternates for each member.
+  Order: proper names (SIMBAD `NAME`), then Bayer/Flamsteed (`*`), variable
+  star names (`V*`), GJ (with Gl and NN), HD and HR, and then whatever else
+  SIMBAD has (HIP, BD, 2MASS, …). The "whatever else" means the richer source
+  is the one to build.
+
+  Still to settle: the order within that last group; a cap per object; and
+  whether a system's box lists alternates for each member.
 - **System links.** Draw members of a `system_id` as connected groups, so
   multiplicity is visible.
 
